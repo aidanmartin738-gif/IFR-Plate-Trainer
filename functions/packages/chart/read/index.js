@@ -75,8 +75,8 @@ async function main(args) {
   const origin = header(args, "origin");
   if (allowedOrigin && origin && origin !== allowedOrigin) return json(403, { error: "This reader only works from the trainer site." });
 
-  if (!keyReady) return json(503, { error: "Automatic reading isn't set up yet: the Claude API key is missing on the server." });
   if (!codeMatches(args.code)) return json(401, { error: "That access code isn't right. Ask your instructor for the code." });
+  if (!keyReady) return json(424, { error: "Automatic reading isn't set up yet: the Claude API key is missing on the server." });
 
   const images = Array.isArray(args.images) ? args.images.slice(0, MAX_IMAGES) : [];
   const text = typeof args.text === "string" ? args.text.slice(0, MAX_TEXT) : "";
@@ -116,15 +116,15 @@ async function main(args) {
     const out = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     const data = parseJson(out);
     if (!data || typeof data !== "object") {
-      return json(502, { error: msg.stop_reason === "max_tokens" ? "The chart data was too long to finish. Try again." : "Claude's answer couldn't be read as chart data. Try again, or use a sharper image." });
+      return json(422, { error: msg.stop_reason === "max_tokens" ? "The chart data was too long to finish. Try again." : "Claude's answer couldn't be read as chart data. Try again, or use a sharper image." });
     }
     return json(200, { ok: true, data, model: msg.model });
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return json(503, { error: "The server's Claude API key was rejected. The site owner needs to update it." });
+    if (err instanceof Anthropic.AuthenticationError) return json(424, { error: "The server's Claude API key was rejected. The site owner needs to update it." });
     if (err instanceof Anthropic.RateLimitError) return json(429, { error: "Claude is busy right now. Try again in a minute." });
     if (err instanceof Anthropic.BadRequestError) return json(400, { error: "Claude couldn't accept this chart. Try a smaller or clearer image." });
-    if (err instanceof Anthropic.APIError) return json(502, { error: `Claude returned an error (${err.status || "network"}). Try again.` });
-    return json(500, { error: "Reading failed on the server. Try again." });
+    if (err instanceof Anthropic.APIError) return json(422, { error: `Claude returned an error (${err.status || "network"}). Try again.` });
+    return json(424, { error: "Reading failed on the server. Try again." });
   }
 }
 
