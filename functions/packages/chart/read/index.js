@@ -102,7 +102,8 @@ async function main(args) {
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "medium" },
+      // Keep reads well under DigitalOcean's ~40 s limit on waiting for a web function (medium effort ran past it).
+      output_config: { effort: "low" },
       messages: [{
         role: "user",
         content: [
