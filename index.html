@@ -494,7 +494,7 @@ const ILS18=finish({id:'s-zck-ils18', airport:{name:'CEDAR KNOLL RGNL',ident:'ZC
   feeders:[{from:'CDR',to:'KNOLL',course:170,dist:16,alt:3000,noPT:false},{from:'JANIS',to:'KNOLL',course:178,dist:9,alt:2500,noPT:true}],
   pt:{fix:'KNOLL',outbound:358,inbound:178,turnHdg:313,side:'L',sideName:'west',alt:2400,within:10}, mapByTiming:true, fafToMap:5.1,
   minimums:[Lm('ils','S-ILS 18','ILS','DA',[938,18]),Lm('loc','S-LOC 18','LOC','MDA',[1180,24],[1180,24],[1180,1],[1180,1.25]),Lm('circ','CIRCLING','CIRCLING','MDA',[1220,1],[1260,1],[1340,1.5],[1440,2])],
-  missed:{text:'Climb to 2400 direct KNOLL LOM and hold.',icons:ic('climb:2400','direct:KNOLL','hold'),hold:{fix:'KNOLL',inbound:178,turn:'R'}},
+  missed:{text:'Climb to 2400 direct KNOLL LOM and hold.',icons:ic('climb:2400','direct:KNOLL','hold'),hold:{fix:'KNOLL',inbound:178,turn:'L'}},
   notes:['ADF required.','Circling NA east of Rwy 18-36 at night.','MALSR inop: increase S-ILS 18 visibility to RVR 4000.','LOC: MAP by timing from KNOLL LOM.'],
   flags:{equipment:'ADF required',circlingNA:'east of Rwy 18-36 at night',circlingNANight:true,alsInop:[{nav:'ILS',cats:CATK,vis:{rvr:4000,sm:.75}}]}});
 
@@ -523,7 +523,7 @@ const VOR15=finish({id:'s-zwc-vor15', airport:{name:'WILLOW CREEK',ident:'ZWC',c
   feeders:[{from:'BRAKE',to:'WLC',course:240,dist:10,alt:2500,noPT:false},{from:'TULLY',to:'WLC',course:151,dist:9,alt:2200,noPT:true}],
   pt:{fix:'WLC',outbound:331,inbound:151,turnHdg:286,side:'L',sideName:'southwest',alt:2200,within:10}, vdp:1.4, fafToMap:6,
   minimums:[Lm('vor','S-15','VOR','MDA',[760,1],[760,1],[760,1.25],null),{...Lm('vorsd','S-15 w/o ZORBA','VOR','MDA',[920,1.25],[920,1.25],[920,1.5],null),cond:'without ZORBA'},Lm('circ','CIRCLING','CIRCLING','MDA',[780,1],[820,1],[880,1.5],null)],
-  missed:{text:'Climb to 2200 direct WLC VOR and hold.',icons:ic('climb:2200','direct:WLC','hold'),hold:{fix:'WLC',inbound:151,turn:'R'}},
+  missed:{text:'Climb to 2200 direct WLC VOR and hold.',icons:ic('climb:2200','direct:WLC','hold'),hold:{fix:'WLC',inbound:151,turn:'L'}},
   notes:['Category D NA.','DME required for ZORBA; without DME use S-15 w/o ZORBA minimums.','Alternate minimums NA (A).','Activate MIRL Rwy 15-33 and REIL Rwy 15 — CTAF.'],
   flags:{alternate:{type:'NA',text:'Alternate minimums not authorized.'},pcl:'Activate MIRL and REIL on CTAF 122.7.'}});
 
@@ -662,7 +662,7 @@ const LOC2=finish({id:'s-zfx-loc2', airport:{name:'FOXTAIL',ident:'ZFX',city:'FO
   fixes:[{id:'FOXXY',navType:'NDB',roles:['IAF','FAF'],dist:5.2,tag:'LOM FX 410',alt:2100,altType:'atOrAbove'},{id:'RW02',roles:['MAP'],dist:0}],
   extraFixes:[{id:'GLENN',roles:['IAF'],pos:{ref:'FOXXY',brg:290,dist:10}},{id:'HOLLY',roles:['IAF'],pos:{ref:'FOXXY',brg:202,dist:8}}],
   feeders:[{from:'GLENN',to:'FOXXY',course:110,dist:10,alt:2800,noPT:false},{from:'HOLLY',to:'FOXXY',course:22,dist:8,alt:2400,noPT:true}],
-  pt:{fix:'FOXXY',outbound:202,inbound:22,turnHdg:157,side:'L',sideName:'east',alt:2400,within:10}, mapByTiming:true, fafToMap:5.2,
+  pt:{fix:'FOXXY',outbound:202,inbound:22,turnHdg:247,side:'R',sideName:'west',alt:2400,within:10}, mapByTiming:true, fafToMap:5.2,
   minimums:[Lm('loc','S-LOC 2','LOC','MDA',[1300,1],[1300,1],[1300,1.25],[1300,1.5]),Lm('circ','CIRCLING','CIRCLING','MDA',[1340,1],[1380,1],[1440,1.5],[1560,2])],
   missed:{text:'Climb to 2400 direct FX LOM and hold.',icons:ic('climb:2400','direct:FOXXY','hold'),hold:{fix:'FOXXY',inbound:22,turn:'R'}},
   notes:['ADF required.','Alternate minimums NA (A).','When local altimeter setting not received, use Delmar altimeter setting and increase all MDA 100 ft; increase Cat C, D visibility ¼ SM.','MAP by timing from FX LOM.','Activate MIRL Rwy 2-20 — CTAF.'],
@@ -916,7 +916,8 @@ const unionRect=pts=>[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])
    A label is a block of lines [{t,size,bold,italic}]; a candidate is {x,y,anchor} with y = top of the block. */
 function labelPlacer(bounds,T){
   const occ=[];
-  const tw=l=>String(l.t).length*l.size*(l.bold?.53:.5);
+  // width estimate is generous enough for Roboto Condensed and for the Arial fallback
+  const tw=l=>String(l.t).length*l.size*(l.bold?.6:.56);
   const dims=lines=>({w:Math.max(...lines.map(tw)),h:lines.reduce((s,l)=>s+l.size*1.18,0)});
   const over=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
   const outside=r=>Math.max(0,bounds[0]-r[0])+Math.max(0,r[2]-bounds[2])+Math.max(0,bounds[1]-r[1])+Math.max(0,r[3]-bounds[3]);
@@ -927,16 +928,22 @@ function labelPlacer(bounds,T){
     free(r){ return outside(r)===0&&!occ.some(o=>over(r,o)>0); },
     block(x,y,anchor,lines,pad=0){ const {w,h}=dims(lines); const x0=anchor==='middle'?x-w/2:anchor==='end'?x-w:x; return [x0-1-pad,y-1-pad,x0+w+1+pad,y+h+1+pad]; },
     centered(cx,cy,lines){ return {x:cx,y:cy-dims(lines).h/2,anchor:'middle'}; },
-    around(x,y,gap,lines,pref){ const {w,h}=dims(lines), out=[];
+    around(x,y,gap,lines,pref,o2={}){ const {w,h}=dims(lines), out=[];
       if(pref){ const d=gap+Math.abs(pref[0])*w/2+Math.abs(pref[1])*h/2; out.push(api.centered(x+pref[0]*d,y+pref[1]*d,lines), api.centered(x-pref[0]*d,y-pref[1]*d,lines)); }
       out.push({x:x+gap,y:y-h/2,anchor:'start'},{x:x-gap,y:y-h/2,anchor:'end'},{x,y:y-gap-h,anchor:'middle'},{x,y:y+gap,anchor:'middle'},
         {x:x+gap*.6,y:y-gap-h,anchor:'start'},{x:x-gap*.6,y:y-gap-h,anchor:'end'},{x:x+gap*.6,y:y+gap*.6,anchor:'start'},{x:x-gap*.6,y:y+gap*.6,anchor:'end'});
+      // a wider ring of spots further out, used only when everything close by is taken
+      if(!o2.near) for(const k of [1.8,2.8]){ const g=gap*k; for(let i=0;i<12;i++){ const a=i*Math.PI/6, ux=Math.cos(a), uy=Math.sin(a); out.push(api.centered(x+ux*(g+w/2*Math.abs(ux)),y+uy*(g+h/2*Math.abs(uy)),lines)); } }
       return out; },
     corners(x,y,gap,lines){ const {h}=dims(lines); return [{x:x+gap,y:y-gap-h,anchor:'start'},{x:x+gap,y:y+gap,anchor:'start'},{x:x-gap,y:y-gap-h,anchor:'end'},{x:x-gap,y:y+gap,anchor:'end'}]; },
     /* First candidate that is inside the area and free wins. Otherwise the least-bad one (unless optional). */
-    place(lines,cands,o={}){ let best=null, bestScore=Infinity;
+    place(lines,cands,o={}){ let best=null, bestScore=Infinity; o={pad:1.5,...o};
       for(const c0 of cands){ const r=api.block(c0.x,c0.y,c0.anchor,lines,o.pad||0); const sc=occ.reduce((s,q)=>s+over(r,q),0)+outside(r)*50;
         if(sc===0){ occ.push(r,...(o.extra||[])); return c0; } if(sc<bestScore){ bestScore=sc; best=c0; } }
+      // Nothing free at the usual spots: search outward from the first one for the nearest empty space (stays close to its feature).
+      if(cands.length && !o.optional){ const r0=api.block(cands[0].x,cands[0].y,cands[0].anchor,lines,o.pad||0); const cx=(r0[0]+r0[2])/2, cy=(r0[1]+r0[3])/2;
+        for(let rad=6; rad<=72; rad+=6) for(let i=0;i<16;i++){ const a=i*Math.PI/8, c1=api.centered(cx+Math.cos(a)*rad, cy+Math.sin(a)*rad, lines); const r=api.block(c1.x,c1.y,c1.anchor,lines,o.pad||0);
+          if(outside(r)===0 && !occ.some(q=>over(r,q)>0)){ occ.push(r,...(o.extra||[])); return c1; } } }
       if(o.optional||!best) return null; occ.push(api.block(best.x,best.y,best.anchor,lines,o.pad||0),...(o.extra||[])); return best; },
     render(lines,c0){ if(!c0) return ''; let y=c0.y; return lines.map(l=>{ const s=T(c0.x,y+l.size*.86,l.t,{size:l.size,bold:l.bold,italic:l.italic,anchor:c0.anchor}); y+=l.size*1.18; return s; }).join(''); }
   };
@@ -1003,11 +1010,14 @@ function renderPlate(c){
   const busy=[]; const farId=fixes[0]?.id;
   if(c.pt&&c.pt.fix===farId) busy.push([far,far+5.6]);
   if(c.hold&&c.hold.fix===farId) busy.push([far,far+3.6]);
-  { const P0=positions(c); [...(c.extraFixes||[]),...(c.navaids||[])].forEach(f=>{ const p=P0[f.id]; if(!p) return; const u=vec(back,1); const along=p[0]*u[0]+p[1]*u[1], off=Math.abs(p[0]*u[1]-p[1]*u[0]); if(off<0.8&&along>far) busy.push([along-1,along+1]); }); }
+  { const P0=positions(c); [...(c.extraFixes||[]),...(c.navaids||[])].forEach(f=>{ const p=P0[f.id]; if(!p) return; const u=vec(back,1); const along=p[0]*u[0]+p[1]*u[1], off=Math.abs(p[0]*u[1]-p[1]*u[0]); if(off<0.8&&along>far) busy.push([along-1,along+1]); }); 
+    // a feeder flown along the extended course (straight-in from an IAF) uses that stretch too
+    (c.feeders||[]).forEach(fd=>{ if(fd.arc) return; const a=P0[fd.from], b=P0[fd.to]; if(!a||!b) return; const u=vec(back,1); const al=p=>p[0]*u[0]+p[1]*u[1], of=p=>Math.abs(p[0]*u[1]-p[1]*u[0]); if(of(a)<0.8&&of(b)<0.8) busy.push([Math.min(al(a),al(b)),Math.max(al(a),al(b))+0.6]); }); }
   let feaO0=far+0.4; if(!P.bc){ const cands=[far+0.4,...busy.map(b=>b[1]+0.4)].sort((a,b)=>a-b); feaO0=cands.find(o=>!busy.some(b=>o<b[1]&&o+2.6>b[0]))??far+0.4; } else feaO0=0.4;
   const feaO1=feaO0+2.6;
+  const feather=isLoc;
   const fp=[Pn.THR,Pn.RWYEND,...fixes.map(f=>Pn[f.id]),...(c.extraFixes||[]).map(f=>Pn[f.id]),...(c.navaids||[]).map(f=>Pn[f.id])].filter(Boolean);
-  if(isLoc && !P.bc) fp.push(vec(back,feaO1));
+  if(feather && !P.bc) fp.push(vec(back,feaO1));
   if(P.bc){ const e=Pn.RWYEND, v=vec(crs,3); fp.push([e[0]+v[0],e[1]+v[1]]); }
   if(c.hold && Pn[c.hold.fix]) racetrackPts(Pn[c.hold.fix],c.hold.inbound,c.hold.turn,3.2,1.6).forEach(q=>fp.push(q));
   if(c.missed?.hold && Pn[c.missed.hold.fix]) racetrackPts(Pn[c.missed.hold.fix],c.missed.hold.inbound,c.missed.hold.turn,3,1.4).forEach(q=>{ fp.push(q); const o=vec(c.missed.hold.inbound+(c.missed.hold.turn==='L'?-90:90),.7); fp.push([q[0]+o[0],q[1]+o[1]]); });
@@ -1039,7 +1049,9 @@ function renderPlate(c){
   const mcx=msaLeft?64:536;
   const sectorCircle=(cx,cy,r,sectors,title,labf)=>{ let g=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
     if(sectors.length>1) sectors.forEach(sct=>{ const rd=norm360(sct.from+180); const v=[Math.sin(rad(rd)),-Math.cos(rad(rd))];
-      g+=`<line x1="${cx}" y1="${cy}" x2="${f1(cx+v[0]*r)}" y2="${f1(cy+v[1]*r)}" stroke="${ink}" stroke-width=".8"/>`+T(cx+v[0]*(r-9),cy+v[1]*(r-9)+2,fmtCrs(sct.from),{size:6,anchor:'middle'}); });
+      // bearing label sits beside its divider line (clockwise side), never on it
+      const lt=fmtCrs(sct.from), hw=lt.length*6*.55/2+2, pv2=[-v[1],v[0]], off=Math.abs(pv2[0])*hw+Math.abs(pv2[1])*4.5, q=[cx+v[0]*(r-13)+pv2[0]*off, cy+v[1]*(r-13)+pv2[1]*off];
+      g+=`<line x1="${cx}" y1="${cy}" x2="${f1(cx+v[0]*r)}" y2="${f1(cy+v[1]*r)}" stroke="${ink}" stroke-width=".8"/>`+T(q[0],q[1]+2,lt,{size:6,anchor:'middle'}); });
     sectors.forEach(sct=>{ const span=norm360(sct.to-sct.from)||360; const md=norm360(sct.from+span/2+180); const v=[Math.sin(rad(md)),-Math.cos(rad(md))];
       g+=T(cx+v[0]*r*.5,cy+v[1]*r*.5+3,labf(sct),{size:8,bold:true,anchor:'middle'}); });
     return g+T(cx,cy-r-4,title,{size:6.6,bold:true,anchor:'middle'}); };
@@ -1049,9 +1061,9 @@ function renderPlate(c){
   if(msaG) pl.reserve([mcx-58,174,mcx+58,c.taa?302:280]);
   if(F.equipment){ const ey=c.taa?322:(msaG?300:184); msaG+=G('notes',`<rect x="${mcx-55}" y="${ey-10}" width="110" height="14" fill="#fff" stroke="${ink}" stroke-width=".8"/>`+T(mcx,ey,F.equipment.toUpperCase(),{size:6.8,bold:true,anchor:'middle'})); pl.reserve([mcx-57,ey-12,mcx+57,ey+6]); }
   /* final course + localizer feather */
-  const outer=TP(vec(back,isLoc&&!P.bc?Math.max(far+0.4,feaO0):far+0.6)), thr=TP(Pn.THR);
+  const outer=TP(vec(back,feather&&!P.bc?Math.max(far+0.4,feaO0):far+0.6)), thr=TP(Pn.THR);
   let fin=`<line x1="${f1(outer[0])}" y1="${f1(outer[1])}" x2="${f1(thr[0])}" y2="${f1(thr[1])}" stroke="${ink}" stroke-width="2.2"/>`; pl.line(outer,thr,3);
-  if(isLoc){ const base=P.bc?Pn.RWYEND:[0,0], dir=P.bc?crs:back, o0=feaO0, o1=P.bc?3:feaO1;
+  if(feather){ const base=P.bc?Pn.RWYEND:[0,0], dir=P.bc?crs:back, o0=feaO0, o1=P.bc?3:feaO1;
     const v0=vec(dir,o0), v1=vec(dir,o1); const f0=[base[0]+v0[0],base[1]+v0[1]], fe=[base[0]+v1[0],base[1]+v1[1]]; const prv=vec(dir+90,0.55), plv=vec(dir-90,0.55);
     if(P.bc){ const e=TP(Pn.RWYEND), q=TP(fe); fin+=`<line x1="${f1(e[0])}" y1="${f1(e[1])}" x2="${f1(q[0])}" y2="${f1(q[1])}" stroke="${ink}" stroke-width=".8" stroke-dasharray="3 2"/>`; pl.line(e,q,2); }
     const a1=TP(f0), a2=TP([fe[0]+prv[0],fe[1]+prv[1]]), a3=TP(fe), a4=TP([fe[0]+plv[0],fe[1]+plv[1]]); const pp=p=>f1(p[0])+','+f1(p[1]);
@@ -1107,13 +1119,13 @@ function renderPlate(c){
     addL('pt',pl.render(ll,pl.place(ll,[...pl.around(m[0],m[1],18,ll),...pl.around(m[0],m[1],32,ll)]))); }
   feedGeo.forEach(G0=>{ const fd=G0.fd; const ll=[...(fd.noPT?[{t:'NoPT',size:7.4,bold:true}]:[]),{t:fd.arc?`${fd.arc.radius} DME ARC`:`${fmtCrs(fd.course)} (${fd.dist})`,size:7.4},...(fd.arc&&fd.dist?[{t:`(${fd.dist})`,size:7}]:[]),...(fd.alt?[{t:String(fd.alt),size:7.4,bold:true}]:[])];
     const cands=[];
-    if(fd.arc){ [15,10,20,6,24].forEach(i=>{ const p=G0.sp[i], q=G0.sp[i+1]||G0.sp[i-1]; const an=Math.atan2(q[1]-p[1],q[0]-p[0]); [1,-1].forEach(sd=>cands.push(pl.centered(p[0]-Math.sin(an)*18*sd,p[1]+Math.cos(an)*18*sd,ll))); }); }
-    else { [.5,.4,.6,.3,.7,.2,.8].forEach(t=>{ const x=G0.A1[0]+(G0.B1[0]-G0.A1[0])*t, y=G0.A1[1]+(G0.B1[1]-G0.A1[1])*t; [1,-1].forEach(sd=>cands.push(pl.centered(x-Math.sin(G0.ang)*16*sd,y+Math.cos(G0.ang)*16*sd,ll))); }); }
+    if(fd.arc){ [18,28].forEach(dd=>[15,10,20,6,24].forEach(i=>{ const p=G0.sp[i], q=G0.sp[i+1]||G0.sp[i-1]; const an=Math.atan2(q[1]-p[1],q[0]-p[0]); [1,-1].forEach(sd=>cands.push(pl.centered(p[0]-Math.sin(an)*dd*sd,p[1]+Math.cos(an)*dd*sd,ll))); })); }
+    else { [16,26,38].forEach(dd=>[.5,.4,.6,.3,.7,.2,.8].forEach(t=>{ const x=G0.A1[0]+(G0.B1[0]-G0.A1[0])*t, y=G0.A1[1]+(G0.B1[1]-G0.A1[1])*t; [1,-1].forEach(sd=>cands.push(pl.centered(x-Math.sin(G0.ang)*dd*sd,y+Math.cos(G0.ang)*dd*sd,ll))); })); }
     addL('feeder',pl.render(ll,pl.place(ll,cands))); });
   /* obstacles last: drawn only where they fit without covering anything */
   let ob='';
   (c.obstacles||[]).forEach((o,i)=>{ const p=Pn['OB'+i]; if(!p) return; const [x,y]=TP(p); const sr=[x-5,y-7,x+5,y+5];
-    if(!pl.free(sr)) return; const ll=[{t:String(o.elev),size:o.highest?8:7,bold:!!o.highest}];
+    if(!pl.free([x-10,y-12,x+10,y+10])) return; /* only where there is clear space around the symbol */ const ll=[{t:String(o.elev),size:o.highest?8:7,bold:!!o.highest}];
     const c0=pl.place(ll,[{x:x+6,y:y-6,anchor:'start'},{x:x-6,y:y-6,anchor:'end'},pl.centered(x,y-13,ll),pl.centered(x,y+11,ll)],{optional:true,extra:[sr]}); if(!c0) return;
     ob+=(o.highest?`<path d="M${f1(x-4)} ${f1(y+3)} L${f1(x)} ${f1(y-6)} L${f1(x+4)} ${f1(y+3)}" fill="none" stroke="${ink}" stroke-width="1.4"/><circle cx="${f1(x)}" cy="${f1(y+3)}" r="1.6" fill="${ink}"/>`
       :`<path d="M${f1(x-3)} ${f1(y+2)} L${f1(x)} ${f1(y-4)} L${f1(x+3)} ${f1(y+2)}" fill="none" stroke="${ink}" stroke-width=".9"/>`)+pl.render(ll,c0); });
@@ -1153,7 +1165,7 @@ function renderPlate(c){
   // fix lines, names and distance labels (fixed positions along the bottom)
   const heads=[];
   fixes.forEach((f,i)=>{ const x=X(f.dist); const id=has(f,'MAP')?'map':has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'profile';
-    addPG(id,`<line x1="${f1(x)}" y1="${yT-14}" x2="${f1(x)}" y2="${yG}" stroke="${ink}" stroke-width=".6" stroke-dasharray="2 2"/>`);
+    addPG(id,`<line x1="${f1(x)}" y1="${yT-14}" x2="${f1(x)}" y2="${yG}" stroke="${ink}" stroke-width=".6" stroke-dasharray="2 2"/>`); pp.line([x,yT-6],[x,yG],1.2);
     heads.push({id,x,f,lines:[{t:f.id,size:7.4,bold:true},{t:[(f.roles||[]).join('/'),f.tag||f.dme||null].filter(Boolean).join(' · '),size:6}]});
     if(i<fixes.length-1){ const dl=[{t:(Math.round((f.dist-fixes[i+1].dist)*10)/10)+' NM',size:6.6}]; addPL('profile',pp.render(dl,pp.place(dl,[pp.centered((x+X(fixes[i+1].dist))/2,yG+9,dl)],{optional:true}))); } });
   heads.forEach(H=>{ const ll=H.lines, x=H.x; addPL(H.id,pp.render(ll,pp.place(ll,[{x,y:520,anchor:'middle'},{x,y:507,anchor:'middle'},{x:x+3,y:520,anchor:'start'},{x:x-3,y:520,anchor:'end'},{x:x+3,y:507,anchor:'start'},{x:x-3,y:507,anchor:'end'}]))); });
