@@ -2314,7 +2314,9 @@ Rules:
 - notes: every note on the chart, verbatim.
 - flags (only when the chart says so): takeoff {nonstandard,text}; alternate {type:"standard"|"nonstandard"|"NA", text, mins per category {ceil,vis}, naTowerClosed}; remoteAlt {source, da, mda, naNav:[nav names made NA], vis:{nav:[...],cats:[...],add}}; alsInop as in the example; coldTemp (°C number); baroVnav {min,max}; circlingNA (text); pcl (text); equipment (text); waas (true for WAAS channel shown).
 - missed.text: the full missed approach instructions; missed.icons from the profile icons (climb, turn with dir and alt, direct with fix, hold); missed.climbGradient if a minimum climb gradient note exists.
-- fafToMap and vdp in NM when shown.
+- missed.hold: the missed approach holding pattern as {"fix","inbound","turn":"R"|"L"} (read it from the plan view's dashed racetrack and the missed approach text).
+- Turn direction for any hold: imagine flying the inbound course toward the fix; if the racetrack lies on your right-hand side, it is "R" (right turns), on your left-hand side "L". Check this against the drawing, not the default.
+- fafToMap: the FAF to MAP distance from the timing table. vdp: the distance in NM from the threshold of the bold "V" in the profile view (use its DME minus the threshold DME if needed). Include both whenever they are shown; check the profile for the V before answering.
 ${nImg?`- regions: where each part sits on the WHOLE chart page, as [x0,y0,x1,y1] fractions from 0 to 1, origin at the top-left of the page. ${nImg>=2?'Image 1 shows the page from 0 to 0.56 of its height and image 2 shows 0.44 to 1.0, so convert y values to the whole page.':'The image shows the whole page.'} Keys: title, nav, crs, elev, notes, als, missedText, freqs, plan, msa, profile, missedIcons, mins, airport, timing, "fix:<ID>" for each fix name label in the plan view, and minsRows (an array with one box per minimums line, in the same order as "minimums"). Leave out any you can't place.`:''}
 
 Reply with only the JSON object.${text?'\n\nPDF text layer:\n'+text.slice(0,14000):''}`;
