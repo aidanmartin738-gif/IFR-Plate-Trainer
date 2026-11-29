@@ -1969,7 +1969,7 @@ const cur=()=>state.charts[state.cur];
 /* ---------- chart pane ---------- */
 function renderChart(){
   const c=cur(); const pl=$('#plate');
-  if(c.image){ pl.innerHTML=`<div class="imgwrap"><img alt="Uploaded approach chart"><div class="ovl"></div></div>`; const img=pl.querySelector('img'); img.src=c.image;
+  if(c.image){ pl.innerHTML=`<div class="imgwrap"><img alt="Uploaded approach chart"><div class="ovl"></div></div>`; const img=pl.querySelector("img"); if(!c.layout) img.addEventListener("load",()=>{ try{ const cv=document.createElement("canvas"); cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.getContext("2d").drawImage(img,0,0); c.layout=imageLines(cv); LAYOUT_CACHE.delete(c); if(!c.sample) saveUser(); }catch(e){} },{once:true}); img.src=c.image;
     pl.querySelector('.imgwrap').addEventListener('click',e=>{ const r=img.getBoundingClientRect(); const px=(e.clientX-r.left)/r.width, py=(e.clientY-r.top)/r.height; let best=null, area=9;
       state.items.forEach(it=>regionBoxes(c,it.hs).forEach(b=>{ if(px>=b[0]&&px<=b[2]&&py>=b[1]&&py<=b[3]){ const a=(b[2]-b[0])*(b[3]-b[1]); if(a<area){area=a; best=it;} } }));
       if(best) openItem(best.hs,true); }); }
@@ -2036,8 +2036,58 @@ function revealInPlate(el){ const pl=$('#plate'); const fb=el.getBoundingClientR
   if(pl.scrollHeight>pl.clientHeight && (fb.top<pb.top||fb.bottom>pb.bottom)) pl.scrollTop += fb.top-pb.top-60;
   if(pl.scrollWidth>pl.clientWidth && (fb.left<pb.left||fb.right>pb.right)) pl.scrollLeft += fb.left-pb.left-40; }
 function clearHl(){ const svg=$('#plate svg'); if(svg) svg.querySelector('#hl').innerHTML=''; const o=$('#plate .ovl'); if(o) o.innerHTML=''; $('#plate .area-tag')?.remove(); }
-/* Where things sit on an uploaded (image) chart: PDF text positions first, then regions Claude reported, then the standard FAA plate layout. Boxes are [x0,y0,x1,y1] fractions of the page. */
-const DEFAULT_REGIONS={briefing:[.02,.03,.98,.17],title:[.55,.03,.98,.075],nav:[.02,.03,.3,.075],crs:[.3,.03,.42,.075],elev:[.42,.03,.6,.075],notes:[.02,.075,.82,.125],als:[.82,.075,.98,.125],missedText:[.02,.12,.98,.145],freqs:[.02,.14,.98,.17],plan:[.02,.17,.98,.55],profile:[.02,.55,.98,.73],mins:[.02,.73,.98,.86],airport:[.45,.86,.98,.97],timing:[.02,.86,.45,.97]};
+/* Where things sit on an uploaded (image) chart. Boxes are [x0,y0,x1,y1] fractions of the page.
+   Order: (1) PDF charts: the plate's own ruled boxes (lines read from the PDF) found around anchor words;
+   (2) fix names and minimums labels from the PDF text; (3) regions Claude reported; (4) the standard
+   FAA plate layout (measured from a current d-TPP page: briefing strip on top, plan view, airport sketch
+   bottom-left, profile and minimums bottom-right). */
+const DEFAULT_REGIONS={briefing:[.065,.075,.973,.207],title:[.412,.075,.973,.122],nav:[.065,.077,.202,.122],crs:[.202,.077,.279,.122],elev:[.279,.077,.412,.122],notes:[.065,.121,.635,.18],als:[.635,.121,.706,.18],missedText:[.706,.121,.973,.18],freqs:[.065,.18,.973,.207],plan:[.065,.207,.973,.709],profile:[.355,.709,.973,.843],mins:[.355,.843,.973,.945],airport:[.065,.613,.355,.945]};
+const escRe=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const unionB=bs=>{ bs=bs.filter(Boolean); return bs.length?[Math.min(...bs.map(b=>b[0])),Math.min(...bs.map(b=>b[1])),Math.max(...bs.map(b=>b[2])),Math.max(...bs.map(b=>b[3]))]:null; };
+/* The ruled box around a point. First the nearest lines on each side; then two refining passes that only
+   accept borders running at least 90% of the way across the box, so inner lines (a runway, a fix line in
+   the profile, a divider inside the notes) don't cut the box short. */
+function cellAround(L,px,py,refine=true){ const tol=.003;
+  const vb=(lo,hi,need)=>{ let left=-1,right=9; for(const [x,y0,y1] of L.v){ if(y0-tol>py||py>y1+tol) continue; if(need&&(Math.min(y1,hi)-Math.max(y0,lo))/(hi-lo)<need) continue; if(x<px&&x>left) left=x; if(x>px&&x<right) right=x; } return [left,right]; };
+  const hb=(lo,hi,need)=>{ let top=-1,bot=9; for(const [y,x0,x1] of L.h){ if(x0-tol>px||px>x1+tol) continue; if(need&&(Math.min(x1,hi)-Math.max(x0,lo))/(hi-lo)<need) continue; if(y<py&&y>top) top=y; if(y>py&&y<bot) bot=y; } return [top,bot]; };
+  let [left,right]=vb(0,1,0), [top,bot]=hb(0,1,0);
+  for(let k=0;k<(refine?2:0);k++){
+    if(left>=0&&right<=1.01){ const t=hb(left,right,.9); if(t[0]>=0) top=t[0]; if(t[1]<=1.01) bot=t[1]; }
+    if(top>=0&&bot<=1.01){ const s=vb(top,bot,.9); if(s[0]>=0) left=s[0]; if(s[1]<=1.01) right=s[1]; } }
+  return (top>=0&&bot<=1.01&&left>=0&&right<=1.01&&bot-top>.006&&right-left>.012)?[left,top,right,bot]:null; }
+const LAYOUT_CACHE=new WeakMap();
+function layoutBoxes(c){
+  if(!c.layout||!Array.isArray(c.layout.h)||!Array.isArray(c.textBoxes)) return null; if(LAYOUT_CACHE.has(c)) return LAYOUT_CACHE.get(c);
+  const L=c.layout, items=c.textBoxes.filter(t=>t&&okBox(t.b)); const cen=b=>[(b[0]+b[2])/2,(b[1]+b[3])/2];
+  const find=(re,f=()=>true)=>items.filter(t=>re.test(t.s)&&f(t.b)).sort((a,b)=>a.b[1]-b.b[1]);
+  const cellOf=t=>t?cellAround(L,...cen(t.b)):null; const out={};
+  out.freqs=unionB(find(/^(ATIS|D-ATIS|ASOS|AWOS)\b|APP(ROACH)? CON|TOWER|GND CON|CLNC DEL|UNICOM|CTAF|RADIO\b/i,b=>b[1]<.45).map(cellOf));
+  const fTop=out.freqs?out.freqs[1]:.3, above=b=>b[1]<fTop;
+  const ttl=c.proc?.title?find(new RegExp('^'+escRe(c.proc.title),'i'),above)[0]:null;
+  if(ttl){ const sub=items.filter(t=>t.b[1]>=ttl.b[3]-.002&&t.b[1]<ttl.b[3]+.025&&t.b[2]>ttl.b[0]&&t.b[0]>ttl.b[0]-.1).map(t=>t.b);
+    const u=unionB([ttl.b,...sub]); out.title=[u[0]-.008,u[1]-.006,u[2]+.008,u[3]+.006]; }
+  out.crs=cellOf(find(/^APP CRS/i,above)[0]);
+  out.elev=cellOf(find(/^(Rwy Idg|Rwy ldg|TDZE|Apt Elev)/i,above)[0]);
+  const nf=c.proc?.nav?.freq; out.nav=cellOf((nf?find(new RegExp('^'+escRe(nf)),above)[0]:null)||find(/^(LOC|ILS|VOR|NDB|LDA|SDF|TACAN|WAAS|RNAV|GPS)/i,b=>above(b)&&b[0]<.3)[0]);
+  out.missedText=cellOf(find(/^MISSED APPROACH/i,above)[0]);
+  if(c.lights?.als) out.als=cellOf(find(new RegExp('^'+escRe(c.lights.als)),above)[0]);
+  const row1=Math.max(out.crs?.[3]||0,out.elev?.[3]||0,out.nav?.[3]||0);
+  out.notes=unionB(find(/\S/,b=>b[1]>row1&&b[3]<fTop&&(!out.missedText||b[2]<out.missedText[0])&&(!out.als||b[2]<out.als[0])).map(cellOf));
+  out.briefing=unionB([out.nav,out.crs,out.elev,out.title,out.notes,out.als,out.missedText,out.freqs]);
+  const catCell=cellOf(find(/^CATEGORY$/i,b=>b[1]>fTop)[0]);
+  if(catCell){ const hl=L.h.filter(([y,x0])=>Math.abs(y-catCell[1])<.004&&x0<=catCell[0]+.01); const right=hl.length?Math.max(...hl.map(l=>l[2])):catCell[2];
+    const rows=items.filter(t=>t.b[1]>catCell[3]-.002&&t.b[0]>=catCell[0]-.005&&t.b[2]<=catCell[2]+.01).map(cellOf).filter(Boolean);
+    out.minsCol=catCell; out.mins=[catCell[0],catCell[1],right,Math.max(catCell[3],...rows.map(r=>r[3]))]; }
+  const prof=find(/^(TCH|GS|GP|VGSI)\b/i,b=>b[1]>fTop&&(!out.mins||b[3]<out.mins[1]));
+  out.profile=prof.length?cellOf(prof[prof.length-1]):null;
+  if(!out.profile&&out.mins){ const pts=items.filter(t=>t.b[3]<out.mins[1]&&t.b[1]>out.mins[1]-.12&&t.b[0]>=out.mins[0]); out.profile=cellOf(pts[pts.length-1]); }
+  if(out.profile){ const p=out.profile, ph=p[3]-p[1]; const icons=items.filter(t=>t.b[0]>=p[0]&&t.b[2]<=p[0]+(p[2]-p[0])*.45&&t.b[1]>=p[1]&&t.b[3]<=p[1]+ph*.4).map(cellOf).filter(b=>b&&b[2]-b[0]<.12&&b[1]>=p[1]-.002); if(icons.length) out.missedIcons=unionB(icons); }
+  const elevs=find(/^ELEV$/i,b=>b[1]>fTop); if(elevs.length){ const e1=cellOf(elevs[elevs.length-1]); if(e1){ out.airport=unionB([e1,cellAround(L,(e1[0]+e1[2])/2,e1[3]+.02)]); } }
+  if(out.freqs){ const bottom=out.profile?out.profile[1]:out.mins?out.mins[1]:null; if(bottom&&bottom>out.freqs[3]) out.plan=[out.freqs[0],out.freqs[3],out.freqs[2],bottom]; }
+  const sec=c.msa?.sectors||c.taa?.areas; if(sec?.length&&out.plan){ const alts=sec.map(s=>String(s.alt)); const P=out.plan; const hs=items.filter(t=>alts.includes(t.s)&&t.b[1]>P[1]&&t.b[3]<P[1]+(P[3]-P[1])*.5);
+    if(hs.length){ const u=unionB(hs.map(t=>t.b)); out.msa=[u[0]-.09,u[1]-.06,u[2]+.09,u[3]+.06].map((v,i)=>Math.max(i%2?P[1]:P[0],Math.min(i%2?P[3]:P[2],v))); } }
+  Object.keys(out).forEach(k=>{ if(!okBox(out[k])) delete out[k]; });
+  LAYOUT_CACHE.set(c,out); return out; }
 const PARENT={iaf:'plan',feeder:'plan',hold:'plan',final:'plan',obst:'plan',missedPath:'plan',msa:'plan',faf:'profile',sdf:'profile',gs:'profile',vdp:'profile',map:'profile',missedIcons:'profile',symbols:'notes',title:'briefing',nav:'briefing',crs:'briefing',elev:'briefing',missedText:'briefing',freqs:'briefing',notes:'briefing',als:'briefing'};
 const okBox=b=>Array.isArray(b)&&b.length===4&&b.every(v=>typeof v==='number'&&v>=-.01&&v<=1.01)&&b[2]>b[0]&&b[3]>b[1];
 function textHits(c,str){ if(!str||!Array.isArray(c.textBoxes)) return []; const s=String(str).trim().toUpperCase(); if(!s) return [];
@@ -2048,21 +2098,35 @@ function regionBoxes(c,id){
   const fixIds = id==='iaf'?[...fixes,...(c.extraFixes||[])].filter(f=>has2(f,'IAF')).map(f=>f.id).concat((c.navaids||[]).map(n=>n.id))
     : id==='faf'?fixes.filter(f=>has2(f,'FAF')).map(f=>f.id) : id==='sdf'?fixes.filter(f=>has2(f,'SDF')).map(f=>f.id)
     : id==='map'?fixes.filter(f=>has2(f,'MAP')).map(f=>f.id) : id==='hold'?[c.hold?.fix] : null;
-  if(fixIds){ const b=fixIds.filter(Boolean).flatMap(f=>textHits(c,f).map(pad).concat(okBox(R['fix:'+f])?[R['fix:'+f]]:[])); if(b.length) return b; }
-  if(id.startsWith('mins-')){ const li=(c.minimums||[]).findIndex(l=>'mins-'+l.id===id); const l=(c.minimums||[])[li]; const tb=okBox(R.mins)?R.mins:DEFAULT_REGIONS.mins;
-    if(l){ const lab=String(l.label).replace(/\*+$/,''); let hits=textHits(c,lab); if(!hits.length) hits=textHits(c,lab.split(' ')[0]);
-      hits=hits.filter(b=>b[1]>=tb[1]-.03&&b[3]<=tb[3]+.03); if(hits.length) return hits.map(b=>[tb[0],b[1]-.006,tb[2],b[3]+.01]);
-      const mr=Array.isArray(R.minsRows)?R.minsRows[li]:null; if(okBox(mr)) return [mr]; }
-    return [tb]; }
-  if(okBox(R[id])) return [R[id]];
-  if(id==='title'){ const h=textHits(c,c.proc?.title); if(h.length) return h.map(pad); }
+  const LB=layoutBoxes(c);
+  if(fixIds){ const b=fixIds.filter(Boolean).flatMap(f=>textHits(c,f).map(pad).concat(LB?[]:(okBox(R['fix:'+f])?[R['fix:'+f]]:[]))); if(b.length) return b; }
+  if(id.startsWith('mins-')){ const li=(c.minimums||[]).findIndex(l=>'mins-'+l.id===id); const l=(c.minimums||[])[li]; const tb=LB?.mins||(okBox(R.mins)?R.mins:DEFAULT_REGIONS.mins);
+    if(l){ const lab=String(l.label).replace(/\*+$/,'').trim(); let hits=textHits(c,lab); if(!hits.length) hits=textHits(c,lab.split(' ')[0]);
+      hits=hits.filter(b=>b[1]>=tb[1]-.005&&b[3]<=tb[3]+.005);
+      if(hits.length&&LB?.mins){ const rows=hits.map(b=>cellAround(c.layout,(b[0]+b[2])/2,(b[1]+b[3])/2)).filter(Boolean).map(r=>[LB.mins[0],r[1],LB.mins[2],r[3]]); if(rows.length) return rows.slice(0,1); }
+      if(hits.length) return hits.slice(0,1).map(b=>[tb[0],b[1]-.006,tb[2],b[3]+.01]);
+      const mr=Array.isArray(R.minsRows)?R.minsRows[li]:null; if(!LB&&okBox(mr)) return [snapBox(c,mr)]; }
+    return [LB?tb:snapBox(c,tb)]; }
+  if(LB){ if(okBox(LB[id])) return [LB[id]]; const p0=PARENT[id]; if(p0&&okBox(LB[p0])) return [LB[p0]]; }
+  if(okBox(R[id])) return [snapBox(c,R[id])];
+  if(id==='title'){ const h=textHits(c,c.proc?.title).sort((a,b)=>a[1]-b[1]); if(h.length) return h.slice(0,1).map(pad); }
   if(id==='missedText'){ const h=textHits(c,'MISSED APPROACH:'); if(h.length) return h.map(b=>[.02,b[1]-.004,.98,b[3]+.012]); }
   const p=PARENT[id];
-  if(p&&okBox(R[p])) return [R[p]];
-  if(DEFAULT_REGIONS[id]) return [DEFAULT_REGIONS[id]];
-  if(p&&DEFAULT_REGIONS[p]) return [DEFAULT_REGIONS[p]];
+  if(p&&okBox(R[p])) return [snapBox(c,R[p])];
+  if(DEFAULT_REGIONS[id]) return [snapBox(c,DEFAULT_REGIONS[id])];
+  if(p&&DEFAULT_REGIONS[p]) return [snapBox(c,DEFAULT_REGIONS[p])];
   return [];
 }
+/* Snap an approximate box (Claude's estimate or the standard layout) to the ruled box drawn around its
+   center, when the chart's lines are known and the two overlap well. Otherwise keep the estimate. */
+function snapBox(c,b){
+  if(!c.layout||!Array.isArray(c.layout.h)||!okBox(b)) return b;
+  const px=(b[0]+b[2])/2, py=(b[1]+b[3])/2;
+  const iou=cell=>{ if(!cell) return 0; const ix=Math.max(0,Math.min(b[2],cell[2])-Math.max(b[0],cell[0])), iy=Math.max(0,Math.min(b[3],cell[3])-Math.max(b[1],cell[1]));
+    const inter=ix*iy, uni=(b[2]-b[0])*(b[3]-b[1])+(cell[2]-cell[0])*(cell[3]-cell[1])-inter; return uni>0?inter/uni:0; };
+  // Try the box made by the nearest borders and the refined one (which skips inner lines); keep the better match.
+  const best=[cellAround(c.layout,px,py,false),cellAround(c.layout,px,py,true)].filter(Boolean).sort((x,y)=>iou(y)-iou(x))[0];
+  return best&&iou(best)>=.3?best:b; }
 
 /* ---------- explore ---------- */
 function renderExplore(){
@@ -2280,7 +2344,7 @@ function doDelete(){ const c=cur(), i=state.cur; if(!c||c.sample) return; state.
 function selectChart(i){ state.cur=i; $('#chartSel').value=i; $('#delBar').hidden=true; $('#delBtn').hidden=!!cur()?.sample; renderChart(); renderExplore(); state.scen=null; state.recent=[]; if(state.tab==='scen') newScenario(); if(state.tab==='load') fillDataBox(); if(state.tab==='learn') renderLearn(); }
 
 /* ---------- load a chart ---------- */
-function dataOf(c){ const {image, textBoxes, ...rest}=c; return rest; }
+function dataOf(c){ const {image, textBoxes, layout, ...rest}=c; return rest; }
 function fillDataBox(){ const c=cur(); $('#dataBox').value=JSON.stringify(c.sample?templateData():dataOf(c),null,1); $('#delChart').hidden=!!c.sample; }
 function templateData(){ const t=JSON.parse(JSON.stringify(ILS27)); delete t.sample; t.id='user-'+Date.now(); t.short=null; return t; }
 function normalize(d){
@@ -2342,8 +2406,46 @@ ${nImg?`- regions: where each part sits on the WHOLE chart page, as [x0,y0,x1,y1
 
 Reply with only the JSON object, minified on a single line (no indentation, no line breaks, no spaces after colons or commas).${text?'\n\nPDF text layer:\n'+text.slice(0,14000):''}`;
 }
+/* Straight horizontal and vertical lines drawn on a PDF page (the plate's section borders), as fractions of the page:
+   h: [y, x0, x1], v: [x, y0, y1]. Follows the PDF's transform stack (pdf.js 3.x constructPath ops). */
+/* The same kind of line list, found in an image's pixels: long straight runs of dark pixels. Used for
+   screenshots and for charts saved before PDF lines were recorded. */
+function imageLines(canvas){
+  const W=canvas.width, H=canvas.height; if(!W||!H) return null; const px=canvas.getContext('2d').getImageData(0,0,W,H).data;
+  // Transparent pixels count as white paper, not black.
+  const dark=new Uint8Array(W*H); for(let i=0,p=0;i<W*H;i++,p+=4){ const a=px[p+3]/255; dark[i]=((px[p]*.3+px[p+1]*.59+px[p+2]*.11)*a+255*(1-a))<(W<900?175:140)?1:0; }
+  const gap=W>1200?1:0, minH=Math.max(12,W*.03), minV=Math.max(14,H*.02), h=[], v=[];
+  // A ruled line is a thin stroke: on at least one side the pixels next to the run are mostly paper. Dense text isn't.
+  const thinH=(y,s,e)=>{ let up=0,dn=0; for(let x=s;x<=e;x++){ if(y>0&&dark[(y-1)*W+x]) up++; if(y<H-1&&dark[(y+1)*W+x]) dn++; } const n=e-s+1; return up/n<.35||dn/n<.35||(up/n>.9&&y>1)||(dn/n>.9&&y<H-2); };
+  const thinV=(x,s,e)=>{ let l=0,r=0; for(let y=s;y<=e;y++){ if(x>0&&dark[y*W+x-1]) l++; if(x<W-1&&dark[y*W+x+1]) r++; } const n=e-s+1; return l/n<.35||r/n<.35||(l/n>.9&&x>1)||(r/n>.9&&x<W-2); };
+  for(let y=0;y<H;y++){ let s=-1,last=-2; for(let x=0;x<=W;x++){ const on=x<W&&dark[y*W+x]; if(on){ if(s<0) s=x; last=x; } else if(s>=0&&x-last>gap){ if(last-s+1>=minH&&thinH(y,s,last)) h.push([y/H,s/W,(last+1)/W]); s=-1; } } }
+  for(let x=0;x<W;x++){ let s=-1,last=-2; for(let y=0;y<=H;y++){ const on=y<H&&dark[y*W+x]; if(on){ if(s<0) s=y; last=y; } else if(s>=0&&y-last>gap){ if(last-s+1>=minV&&thinV(x,s,last)) v.push([x/W,s/H,(last+1)/H]); s=-1; } } }
+  const r=x=>Math.round(x*10000)/10000; return {h:h.slice(0,6000).map(l=>l.map(r)), v:v.slice(0,6000).map(l=>l.map(r)), src:'image'}; }
+async function pdfLines(page,vp,W,H){
+  const ops=await page.getOperatorList(), O=pdfjsLib.OPS;
+  const mul=(m,n)=>[m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
+  let ctm=[1,0,0,1,0,0]; const stack=[], h=[], v=[];
+  const P=(x,y)=>{ const m=mul(vp.transform,ctm); return [(m[0]*x+m[2]*y+m[4])/W,(m[1]*x+m[3]*y+m[5])/H]; };
+  const seg=(a,b)=>{ const dx=Math.abs(a[0]-b[0]), dy=Math.abs(a[1]-b[1]);
+    if(dy<.0015&&dx>.025) h.push([(a[1]+b[1])/2,Math.min(a[0],b[0]),Math.max(a[0],b[0])]);
+    else if(dx<.0015&&dy>.012) v.push([(a[0]+b[0])/2,Math.min(a[1],b[1]),Math.max(a[1],b[1])]); };
+  for(let i=0;i<ops.fnArray.length;i++){ const fn=ops.fnArray[i], a=ops.argsArray[i];
+    if(fn===O.save) stack.push(ctm.slice()); else if(fn===O.restore) ctm=stack.pop()||ctm;
+    else if(fn===O.transform) ctm=mul(ctm,a);
+    else if(fn===O.paintFormXObjectBegin){ stack.push(ctm.slice()); if(a&&Array.isArray(a[0])&&a[0].length===6) ctm=mul(ctm,a[0]); }
+    else if(fn===O.paintFormXObjectEnd) ctm=stack.pop()||ctm;
+    else if(fn===O.constructPath&&a){ const sub=a[0]||[], args=a[1]||[]; let k=0, cur=null, start=null;
+      for(const s of sub){
+        if(s===O.moveTo){ cur=P(args[k],args[k+1]); start=cur; k+=2; }
+        else if(s===O.lineTo){ const p=P(args[k],args[k+1]); if(cur) seg(cur,p); cur=p; k+=2; }
+        else if(s===O.rectangle){ const x=args[k],y=args[k+1],w=args[k+2],hh=args[k+3]; const p1=P(x,y),p2=P(x+w,y),p3=P(x+w,y+hh),p4=P(x,y+hh); seg(p1,p2); seg(p2,p3); seg(p3,p4); seg(p4,p1); cur=p1; start=p1; k+=4; }
+        else if(s===O.curveTo){ cur=P(args[k+4],args[k+5]); k+=6; }
+        else if(s===O.curveTo2||s===O.curveTo3){ cur=P(args[k+2],args[k+3]); k+=4; }
+        else if(s===O.closePath){ if(cur&&start) seg(cur,start); cur=start; } } } }
+  const r=x=>Math.round(x*10000)/10000; const lim=a=>a.slice(0,3000).map(l=>l.map(r));
+  return {h:lim(h),v:lim(v)}; }
 async function readChart(file){
-  const sample=await (window.claude?.use?.('sample') ?? null); let canvas, text='', boxes=null;
+  const sample=await (window.claude?.use?.('sample') ?? null); let canvas, text='', boxes=null, layout=null;
   try{
     status('Rendering the chart…');
     if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
@@ -2352,15 +2454,19 @@ async function readChart(file){
       const cx=canvas.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,canvas.width,canvas.height); await page.render({canvasContext:cx,viewport:vp}).promise;
       try{ const tc=await page.getTextContent(); text=tc.items.map(i=>i.str).join(' ').replace(/\s+/g,' ');
         const W=canvas.width, H=canvas.height, r4=v=>Math.round(v*10000)/10000;
-        boxes=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>{ const t=pdfjsLib.Util.transform(vp.transform,i.transform); const h=Math.hypot(t[2],t[3]); const w=(i.width||0)*vp.scale;
-          return {s:i.str.trim(), b:[r4(t[4]/W),r4((t[5]-h)/H),r4((t[4]+Math.max(w,h))/W),r4(t[5]/H)]}; }); }catch(e){}
+        // Horizontal text only: rotated margin text and curved labels would give misleading boxes.
+        boxes=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({i,t:pdfjsLib.Util.transform(vp.transform,i.transform)}))
+          .filter(({t})=>Math.abs(t[1])<=Math.abs(t[0])*.05&&Math.abs(t[2])<=Math.abs(t[3])*.05&&Math.abs(t[0])>0)
+          .map(({i,t})=>{ const h=Math.abs(t[3]); const w=(i.width||0)*vp.scale;
+          return {s:i.str.trim(), b:[r4(t[4]/W),r4((t[5]-h)/H),r4((t[4]+Math.max(w,h*.5))/W),r4(t[5]/H)]}; }); }catch(e){}
+      try{ layout=await pdfLines(page,vp,canvas.width,canvas.height); }catch(e){ layout=null; }
     } else {
       const url=URL.createObjectURL(file); const img=await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('That image couldn\'t be opened.')); im.src=url; });
       const sc=Math.min(1,1700/img.naturalWidth); canvas=document.createElement('canvas'); canvas.width=Math.round(img.naturalWidth*sc); canvas.height=Math.round(img.naturalHeight*sc);
-      const cx=canvas.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,canvas.width,canvas.height); cx.drawImage(img,0,0,canvas.width,canvas.height); URL.revokeObjectURL(url);
+      const cx=canvas.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,canvas.width,canvas.height); cx.drawImage(img,0,0,canvas.width,canvas.height); URL.revokeObjectURL(url); try{ layout=imageLines(canvas); }catch(e){ layout=null; }
     }
   }catch(e){ status('Couldn\'t open that file: '+(e.message||e)+'. Try a PDF from the FAA d-TPP or a PNG/JPG screenshot.','err'); return; }
-  const display=canvas.toDataURL('image/jpeg',.82); pendingBoxes=boxes;
+  const display=canvas.toDataURL('image/jpeg',.82); pendingBoxes=boxes; pendingLayout=layout;
   if(!sample && await serverReady()) return serverRead(canvas,text,boxes,display);
   if(!sample){ status('The chart is loaded, but automatic reading needs Claude, which isn\'t available in this view. Enter the chart data by hand below. The chart image will show while you work.','err');
     const d=templateData(); d.image=display; d.proc.title='Your chart (enter data)'; pendingImage=display; $('#manual').open=true; $('#dataBox').value=JSON.stringify(dataOf(d),null,1); return; }
@@ -2372,7 +2478,7 @@ async function readChart(file){
   status('Reading the chart with Claude. This usually takes 30 to 90 seconds…');
   try{
     const data=await sample.json(promptFor(text,images?images.length:0),{images:images||undefined, modelTier:'complex', signal:readCtl.signal, onText:({text:t})=>status(`Reading the chart… ${t.length.toLocaleString()} characters extracted`)});
-    const d=normalize(data); d.image=display; if(boxes) d.textBoxes=boxes; pendingBoxes=null;
+    const d=normalize(data); d.image=display; if(boxes) d.textBoxes=boxes; if(pendingLayout) d.layout=pendingLayout; pendingBoxes=null; pendingLayout=null;
     const saved=addOrReplace(d);
     status(`Loaded ${d.proc.title}: ${d.minimums.length} minimums lines, ${d.fixes.length} fixes, ${d.notes.length} notes. Check the data below against the chart.${saved?'':' (The chart image was too large to keep after a reload. The data was saved.)'}`,'okk');
     $('#manual').open=true;
@@ -2381,7 +2487,7 @@ async function readChart(file){
     status(m[e?.code]||('Reading failed: '+(e?.message||e)+'. Try again, or enter the data by hand.'),'err'); pendingImage=display;
   }finally{ $('#stopRead').hidden=true; readCtl=null; }
 }
-let pendingImage=null, pendingBoxes=null;
+let pendingImage=null, pendingBoxes=null, pendingLayout=null;
 
 /* ---------- server reader (the static site's own Claude API function) ---------- */
 const API_URL='/api/chart/read';
@@ -2405,7 +2511,7 @@ async function serverRead(canvas,text,boxes,display){
     const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,text:String(text||'').slice(0,14000),images}),signal:readCtl.signal});
     let body=null; try{ body=await res.json(); }catch(e){}
     if(!res.ok||!body?.ok) throw new Error(body?.error||(res.status>=502?'The server took too long to answer or is unavailable. Try again.':`The server answered with an error (${res.status}).`));
-    const d=normalize(body.data); d.image=display; if(boxes) d.textBoxes=boxes; pendingBoxes=null;
+    const d=normalize(body.data); d.image=display; if(boxes) d.textBoxes=boxes; if(pendingLayout) d.layout=pendingLayout; pendingBoxes=null; pendingLayout=null;
     const saved=addOrReplace(d);
     status(`Loaded ${d.proc.title}: ${d.minimums.length} minimums lines, ${d.fixes.length} fixes, ${d.notes.length} notes. Check the data below against the chart.${saved?'':' (The chart image was too large to keep after a reload. The data was saved.)'}`,'okk');
     $('#manual').open=true;
@@ -2430,7 +2536,7 @@ drop.addEventListener('drop',e=>{ const f=e.dataTransfer.files[0]; if(f) readCha
 $('#stopRead').onclick=()=>readCtl?.abort();
 $('#loadTemplate').onclick=()=>{ $('#dataBox').value=JSON.stringify(templateData(),null,1); $('#dataStatus').textContent='Loaded the sample ILS as a starting point. Edit it, then choose "Use this data".'; $('#dataStatus').className='status'; };
 $('#applyData').onclick=()=>{ const ds=$('#dataStatus');
-  try{ const d=normalize(JSON.parse($('#dataBox').value)); const c=cur(); const img=(!c.sample&&c.id===d.id&&c.image)||pendingImage; if(img) d.image=img; const tb=(!c.sample&&c.id===d.id&&c.textBoxes)||pendingBoxes; if(tb) d.textBoxes=tb; pendingImage=null; pendingBoxes=null; addOrReplace(d); ds.textContent=`Using ${d.proc.title}. ${d.minimums.length} minimums lines.`; ds.className='status okk'; }
+  try{ const d=normalize(JSON.parse($('#dataBox').value)); const c=cur(); const img=(!c.sample&&c.id===d.id&&c.image)||pendingImage; if(img) d.image=img; const tb=(!c.sample&&c.id===d.id&&c.textBoxes)||pendingBoxes; if(tb) d.textBoxes=tb; const lo=(!c.sample&&c.id===d.id&&c.layout)||pendingLayout; if(lo) d.layout=lo; pendingImage=null; pendingBoxes=null; pendingLayout=null; addOrReplace(d); ds.textContent=`Using ${d.proc.title}. ${d.minimums.length} minimums lines.`; ds.className='status okk'; }
   catch(e){ ds.textContent=(e instanceof SyntaxError?'That isn\'t valid JSON: ':'')+e.message; ds.className='status err'; } };
 $('#delChart').onclick=()=>{ window.scrollTo({top:0,behavior:'smooth'}); askDelete(); };
 $('#delBtn').onclick=askDelete;
