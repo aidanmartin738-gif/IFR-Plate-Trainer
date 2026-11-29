@@ -57,8 +57,14 @@ h1,h2,h3{text-wrap:balance;margin:0}
 .sel select{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:6px 8px;font-size:14px;text-transform:none;letter-spacing:0;font-weight:500;color:var(--ink);max-width:260px}
 
 /* workspace */
-.work{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:980px){.work{grid-template-columns:minmax(0,1fr)}}
+.work{display:grid;grid-template-columns:minmax(0,var(--plate-w,1fr)) 14px minmax(0,1fr);gap:4px;align-items:start}
+@media (max-width:980px){.work{grid-template-columns:minmax(0,1fr);gap:18px}.splitter{display:none}}
+.splitter{align-self:stretch;cursor:col-resize;display:flex;justify-content:center;touch-action:none;border-radius:4px}
+.splitter::before{content:"";width:2px;background:var(--line);border-radius:2px;transition:background .15s}
+.splitter:hover::before,.splitter:focus-visible::before,body.resizing .splitter::before{background:var(--accent)}
+.splitter .grip{position:sticky;top:45vh;align-self:flex-start;margin-left:-8px;width:14px;height:44px;border-radius:7px;background:var(--panel);border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.12);margin-top:45vh;background-image:radial-gradient(var(--muted) 1.2px,transparent 1.4px);background-size:6px 6px;background-position:center}
+.splitter:hover .grip,body.resizing .splitter .grip{border-color:var(--accent)}
+body.resizing{cursor:col-resize;user-select:none;-webkit-user-select:none}
 .plate-col{position:sticky;top:12px;min-width:0}
 @media (max-width:980px){.plate-col{position:static}}
 .plate{background:var(--plate-bg);border:1px solid var(--line);border-radius:4px;overflow:auto;max-height:calc(100vh - 28px);position:relative}
@@ -224,6 +230,7 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
       <div class="plate" id="plate"></div>
       <div class="plate-cap" id="plateCap"></div>
     </div>
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the chart" aria-valuemin="20" aria-valuemax="80" tabindex="0" title="Drag to resize the chart · double-click to reset"><span class="grip"></span></div>
 
     <div class="panel" id="panel-explore">
       <div>
@@ -2010,6 +2017,20 @@ function setZoom(z,cx,cy){ const pl=$('#plate'), zm=pl.querySelector('.zoomer');
   pl.addEventListener('click',e=>{ if(suppress){ e.stopPropagation(); e.preventDefault(); } },true);
   $('#zIn').onclick=()=>setZoom((state.zoom||1)*1.25); $('#zOut').onclick=()=>setZoom((state.zoom||1)/1.25); $('#zFit').onclick=()=>setZoom(1);
   window.addEventListener('resize',updateZoomUI);
+})();
+/* ---------- resizable chart column ---------- */
+(function wireSplit(){ const sp=$('#splitter'), work=document.querySelector('.work'), col=document.querySelector('.plate-col'); const MIN=300, MINP=360, KEY='apt-plate-w';
+  const apply=w=>{ const tot=work.clientWidth; w=Math.round(Math.max(MIN,Math.min(tot-MINP-22,w))); work.style.setProperty('--plate-w',w+'px'); sp.setAttribute('aria-valuenow',String(Math.round(w/Math.max(1,tot)*100))); return w; };
+  const save=w=>{ try{ localStorage.setItem(KEY,String(Math.round(w))); }catch(e){} };
+  let saved=null; try{ saved=+localStorage.getItem(KEY)||null; }catch(e){} if(saved) apply(saved);
+  let drag=null;
+  sp.addEventListener('pointerdown',e=>{ if(e.button!==0) return; e.preventDefault(); try{ sp.setPointerCapture(e.pointerId); }catch(_){} drag={x:e.clientX,w:col.getBoundingClientRect().width}; document.body.classList.add('resizing'); });
+  sp.addEventListener('pointermove',e=>{ if(drag) apply(drag.w+(e.clientX-drag.x)); });
+  const end=()=>{ if(!drag) return; drag=null; document.body.classList.remove('resizing'); save(col.getBoundingClientRect().width); updateZoomUI(); };
+  sp.addEventListener('pointerup',end); sp.addEventListener('pointercancel',end); sp.addEventListener('lostpointercapture',end);
+  sp.addEventListener('dblclick',()=>{ work.style.removeProperty('--plate-w'); sp.removeAttribute('aria-valuenow'); try{ localStorage.removeItem(KEY); }catch(e){} updateZoomUI(); });
+  sp.addEventListener('keydown',e=>{ if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home') return; e.preventDefault(); if(e.key==='Home'){ sp.dispatchEvent(new MouseEvent('dblclick')); return; } save(apply(col.getBoundingClientRect().width+(e.key==='ArrowRight'?40:-40))); updateZoomUI(); });
+  window.addEventListener('resize',()=>{ const v=parseFloat(work.style.getPropertyValue('--plate-w')); if(v) apply(v); });
 })();
 function revealInPlate(el){ const pl=$('#plate'); const fb=el.getBoundingClientRect(), pb=pl.getBoundingClientRect();
   if(pl.scrollHeight>pl.clientHeight && (fb.top<pb.top||fb.bottom>pb.bottom)) pl.scrollTop += fb.top-pb.top-60;
