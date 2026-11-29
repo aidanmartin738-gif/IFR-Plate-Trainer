@@ -2317,9 +2317,9 @@ Rules:
 - missed.hold: the missed approach holding pattern as {"fix","inbound","turn":"R"|"L"} (read it from the plan view's dashed racetrack and the missed approach text).
 - Turn direction for any hold: imagine flying the inbound course toward the fix; if the racetrack lies on your right-hand side, it is "R" (right turns), on your left-hand side "L". Check this against the drawing, not the default.
 - fafToMap: the FAF to MAP distance from the timing table. vdp: the distance in NM from the threshold of the bold "V" in the profile view (use its DME minus the threshold DME if needed). Include both whenever they are shown; check the profile for the V before answering.
-${nImg?`- regions: where each part sits on the WHOLE chart page, as [x0,y0,x1,y1] fractions from 0 to 1, origin at the top-left of the page. ${nImg>=2?'Image 1 shows the page from 0 to 0.56 of its height and image 2 shows 0.44 to 1.0, so convert y values to the whole page.':'The image shows the whole page.'} Keys: title, nav, crs, elev, notes, als, missedText, freqs, plan, msa, profile, missedIcons, mins, airport, timing, "fix:<ID>" for each fix name label in the plan view, and minsRows (an array with one box per minimums line, in the same order as "minimums"). Leave out any you can't place.`:''}
+${nImg?`- regions: where each part sits on the WHOLE chart page, as [x0,y0,x1,y1] fractions from 0 to 1, origin at the top-left of the page. ${nImg>=2?'Image 1 shows the page from 0 to 0.56 of its height and image 2 shows 0.44 to 1.0, so convert y values to the whole page.':'The image shows the whole page.'} Keys: title, nav, crs, elev, notes, als, missedText, freqs, plan, msa, profile, missedIcons, mins, airport, timing, and minsRows (an array with one box per minimums line, in the same order as "minimums"). Leave out any you can't place.`:''}
 
-Reply with only the JSON object.${text?'\n\nPDF text layer:\n'+text.slice(0,14000):''}`;
+Reply with only the JSON object, minified on a single line (no indentation, no line breaks, no spaces after colons or commas).${text?'\n\nPDF text layer:\n'+text.slice(0,14000):''}`;
 }
 async function readChart(file){
   const sample=await (window.claude?.use?.('sample') ?? null); let canvas, text='', boxes=null;
