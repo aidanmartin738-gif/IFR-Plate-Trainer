@@ -6,4 +6,5 @@ set -e
 SRC="${1:-$(dirname "$0")/../../chart-decoder-site}"
 DST="$(dirname "$0")/../decoder"
 for f in index.html charts.js; do cp "$SRC/$f" "$DST/$f"; done
-echo "Copied index.html and charts.js from $SRC to decoder/"
+mkdir -p "$DST/charts"; cp "$SRC"/charts/* "$DST/charts/"
+echo "Copied index.html, charts.js and charts/ from $SRC to decoder/"
