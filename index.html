@@ -701,9 +701,9 @@ function arcPts(fd,Pn){
   return out;
 }
 /* Barbed procedure turn: outbound leg, 45° leg, and the return barb (NM points). */
-function ptGeom(pt,Pn){
+function ptGeom(pt,Pn,off=.35){
   const F0=Pn[pt.fix]; if(!F0) return null; const sgn=pt.side==='L'?-1:1; const add=(p,b,d)=>{const v=vec(b,d); return [p[0]+v[0],p[1]+v[1]];};
-  const q0=add(F0,pt.outbound+90*sgn,.35), q1=add(q0,pt.outbound,5), b0=add(q0,pt.outbound,2.6), th=pt.turnHdg??norm360(pt.outbound+45*sgn);
+  const q0=add(F0,pt.outbound+90*sgn,off), q1=add(q0,pt.outbound,5), b0=add(q0,pt.outbound,2.6), th=pt.turnHdg??norm360(pt.outbound+45*sgn);
   const b1=add(b0,th,2.2), r0=add(b1,pt.outbound+180,.6), r1=add(r0,th+180,1.5);
   return {q0,q1,b0,b1,r0,r1,th};
 }
@@ -910,6 +910,38 @@ function scenePanel(x,v){ const H=260; const items=v.items||[]; const wOf=it=>({
 }
 function sceneSVG(x,v){ return v.type==='side'?sceneSide(x,v):v.type==='panel'?scenePanel(x,v):sceneMap(x,v); }
 
+/* ============ label placement ============ */
+const unionRect=pts=>[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))];
+/* Keeps track of what is already drawn in one chart area and finds a free spot for each new label.
+   A label is a block of lines [{t,size,bold,italic}]; a candidate is {x,y,anchor} with y = top of the block. */
+function labelPlacer(bounds,T){
+  const occ=[];
+  const tw=l=>String(l.t).length*l.size*(l.bold?.53:.5);
+  const dims=lines=>({w:Math.max(...lines.map(tw)),h:lines.reduce((s,l)=>s+l.size*1.18,0)});
+  const over=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+  const outside=r=>Math.max(0,bounds[0]-r[0])+Math.max(0,r[2]-bounds[2])+Math.max(0,bounds[1]-r[1])+Math.max(0,r[3]-bounds[3]);
+  const api={
+    reserve(r){ occ.push(r); },
+    line(a,b,pad=2){ const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/4)); for(let i=0;i<=n;i++){ const x=a[0]+(b[0]-a[0])*i/n, y=a[1]+(b[1]-a[1])*i/n; occ.push([x-pad,y-pad,x+pad,y+pad]); } },
+    poly(pts,pad=2){ for(let i=1;i<pts.length;i++) api.line(pts[i-1],pts[i],pad); },
+    free(r){ return outside(r)===0&&!occ.some(o=>over(r,o)>0); },
+    block(x,y,anchor,lines,pad=0){ const {w,h}=dims(lines); const x0=anchor==='middle'?x-w/2:anchor==='end'?x-w:x; return [x0-1-pad,y-1-pad,x0+w+1+pad,y+h+1+pad]; },
+    centered(cx,cy,lines){ return {x:cx,y:cy-dims(lines).h/2,anchor:'middle'}; },
+    around(x,y,gap,lines,pref){ const {w,h}=dims(lines), out=[];
+      if(pref){ const d=gap+Math.abs(pref[0])*w/2+Math.abs(pref[1])*h/2; out.push(api.centered(x+pref[0]*d,y+pref[1]*d,lines), api.centered(x-pref[0]*d,y-pref[1]*d,lines)); }
+      out.push({x:x+gap,y:y-h/2,anchor:'start'},{x:x-gap,y:y-h/2,anchor:'end'},{x,y:y-gap-h,anchor:'middle'},{x,y:y+gap,anchor:'middle'},
+        {x:x+gap*.6,y:y-gap-h,anchor:'start'},{x:x-gap*.6,y:y-gap-h,anchor:'end'},{x:x+gap*.6,y:y+gap*.6,anchor:'start'},{x:x-gap*.6,y:y+gap*.6,anchor:'end'});
+      return out; },
+    corners(x,y,gap,lines){ const {h}=dims(lines); return [{x:x+gap,y:y-gap-h,anchor:'start'},{x:x+gap,y:y+gap,anchor:'start'},{x:x-gap,y:y-gap-h,anchor:'end'},{x:x-gap,y:y+gap,anchor:'end'}]; },
+    /* First candidate that is inside the area and free wins. Otherwise the least-bad one (unless optional). */
+    place(lines,cands,o={}){ let best=null, bestScore=Infinity;
+      for(const c0 of cands){ const r=api.block(c0.x,c0.y,c0.anchor,lines,o.pad||0); const sc=occ.reduce((s,q)=>s+over(r,q),0)+outside(r)*50;
+        if(sc===0){ occ.push(r,...(o.extra||[])); return c0; } if(sc<bestScore){ bestScore=sc; best=c0; } }
+      if(o.optional||!best) return null; occ.push(api.block(best.x,best.y,best.anchor,lines,o.pad||0),...(o.extra||[])); return best; },
+    render(lines,c0){ if(!c0) return ''; let y=c0.y; return lines.map(l=>{ const s=T(c0.x,y+l.size*.86,l.t,{size:l.size,bold:l.bold,italic:l.italic,anchor:c0.anchor}); y+=l.size*1.18; return s; }).join(''); }
+  };
+  return api; }
+
 /* ============ plate renderer (FAA style) ============ */
 function renderPlate(c){
   const A=c.airport, P=c.proc, Lt=c.lights||{}, F=c.flags||{};
@@ -939,9 +971,10 @@ function renderPlate(c){
   if(F.takeoff?.nonstandard) sym.push('T'); if(F.alternate && F.alternate.type!=='standard') sym.push('A');
   let sx=9;
   sym.forEach(ch=>{ notes+= `<g data-hs="symbols" class="hs"><polygon points="${sx},${ny-7} ${sx+11},${ny-7} ${sx+5.5},${ny+2}" fill="${ink}"/>${T(sx+5.5,ny-1.2,ch,{size:6,bold:true,anchor:'middle',fill:'#fff'})}</g>`; sx+=15; });
-  const nlines=[]; (c.notes||[]).forEach(n=>wrapText(n,124).forEach((l,i)=>nlines.push((i?'   ':'')+l)));
-  const nsize = nlines.length>8 ? 6.4 : 7.2; const lh = nlines.length>8 ? 7 : 8;
-  nlines.slice(0,9).forEach((l,i)=>{ notes+=T(i===0?sx+2:9, ny+i*lh, l, {size:nsize}); });
+  // Fit every note in the box: shrink the type a step at a time (FAA notes are small print) until all lines fit.
+  let nf=null; for(let size=7.2; size>=5.4; size-=.2){ const chars=Math.floor(470/(size*.47)); const out=[]; (c.notes||[]).forEach(n=>wrapText(n,chars).forEach((l,i)=>out.push((i?'   ':'')+l))); nf={size,lh:size*1.17,lines:out}; if(out.length*nf.lh<=64) break; }
+  const nmax=Math.floor(64/nf.lh); if(nf.lines.length>nmax){ nf.lines=nf.lines.slice(0,nmax); nf.lines[nmax-1]=nf.lines[nmax-1].replace(/.{0,2}$/,'…'); }
+  nf.lines.forEach((l,i)=>{ notes+=T(i===0?sx+2:9, 52+4+nf.size+i*nf.lh, l, {size:+nf.size.toFixed(1)}); });
   s.push(G('notes', hit(4,52,500,72)+R(4,52,500,72)+notes));
   /* lights */
   let als=hit(504,52,92,72)+R(504,52,92,72);
@@ -965,158 +998,197 @@ function renderPlate(c){
   const far=fixes[0]?.dist||8;
   const isRnav=/RNAV|GPS|RNP/i.test(P.type+' '+P.title);
   const isLoc=/ILS|LOC|LDA|SDF/i.test(P.type);
+  // The localizer feather sits beyond the outermost fix, or beyond the procedure turn when the turn is flown there.
+  // Ranges of the extended course (NM from threshold) already used by a procedure turn, a hold or a fix on the course line.
+  const busy=[]; const farId=fixes[0]?.id;
+  if(c.pt&&c.pt.fix===farId) busy.push([far,far+5.6]);
+  if(c.hold&&c.hold.fix===farId) busy.push([far,far+3.6]);
+  { const P0=positions(c); [...(c.extraFixes||[]),...(c.navaids||[])].forEach(f=>{ const p=P0[f.id]; if(!p) return; const u=vec(back,1); const along=p[0]*u[0]+p[1]*u[1], off=Math.abs(p[0]*u[1]-p[1]*u[0]); if(off<0.8&&along>far) busy.push([along-1,along+1]); }); }
+  let feaO0=far+0.4; if(!P.bc){ const cands=[far+0.4,...busy.map(b=>b[1]+0.4)].sort((a,b)=>a-b); feaO0=cands.find(o=>!busy.some(b=>o<b[1]&&o+2.6>b[0]))??far+0.4; } else feaO0=0.4;
+  const feaO1=feaO0+2.6;
   const fp=[Pn.THR,Pn.RWYEND,...fixes.map(f=>Pn[f.id]),...(c.extraFixes||[]).map(f=>Pn[f.id]),...(c.navaids||[]).map(f=>Pn[f.id])].filter(Boolean);
-  if(isLoc && !P.bc) fp.push(vec(back,far+3));
+  if(isLoc && !P.bc) fp.push(vec(back,feaO1));
   if(P.bc){ const e=Pn.RWYEND, v=vec(crs,3); fp.push([e[0]+v[0],e[1]+v[1]]); }
   if(c.hold && Pn[c.hold.fix]) racetrackPts(Pn[c.hold.fix],c.hold.inbound,c.hold.turn,3.2,1.6).forEach(q=>fp.push(q));
+  if(c.missed?.hold && Pn[c.missed.hold.fix]) racetrackPts(Pn[c.missed.hold.fix],c.missed.hold.inbound,c.missed.hold.turn,3,1.4).forEach(q=>{ fp.push(q); const o=vec(c.missed.hold.inbound+(c.missed.hold.turn==='L'?-90:90),.7); fp.push([q[0]+o[0],q[1]+o[1]]); });
   (c.feeders||[]).forEach(fd=>{ if(fd.arc){ const a=arcPts(fd,Pn); if(a) a.forEach(q=>fp.push(q)); } });
-  const ptg=c.pt?ptGeom(c.pt,Pn):null; if(ptg) [ptg.q1,ptg.b1,ptg.r1].forEach(q=>fp.push(q));
+  let ptg=c.pt?ptGeom(c.pt,Pn):null; if(ptg) [ptg.q1,ptg.b1,ptg.r1].forEach(q=>fp.push(q));
   const xs=fp.map(p=>p[0]), ys=fp.map(p=>p[1]);
   const mnx=Math.min(...xs), mxx=Math.max(...xs), mny=Math.min(...ys), mxy=Math.max(...ys);
-  const bx=16,by=180,bw=448,bh=306;
-  const sc=Math.min(bw/Math.max(1,mxx-mnx), bh/Math.max(1,mxy-mny));
-  const cxm=(mnx+mxx)/2, cym=(mny+mxy)/2;
-  const TP=([x,y])=>[bx+bw/2+(x-cxm)*sc, by+bh/2-(y-cym)*sc];
-  let pv=`<clipPath id="pclip"><rect x="4" y="164" width="592" height="336"/></clipPath>`+hit(4,164,592,336)+R(4,164,592,336)+`<g clip-path="url(#pclip)">`;
-  pv+=T(10,174,'PLAN VIEW',{size:6.5,italic:true});
-  /* obstacles */
-  let ob='';
-  (c.obstacles||[]).forEach((o,i)=>{ const p=Pn['OB'+i]; if(!p) return; const [x,y]=TP(p);
-    ob+= o.highest ? `<path d="M${x-4} ${y+3} L${x} ${y-6} L${x+4} ${y+3}" fill="none" stroke="${ink}" stroke-width="1.4"/><circle cx="${x}" cy="${y+3}" r="1.6" fill="${ink}"/>`+T(x+6,y+3,o.elev,{size:8,bold:true})
-                   : `<path d="M${x-3} ${y+2} L${x} ${y-4} L${x+3} ${y+2}" fill="none" stroke="${ink}" stroke-width=".9"/>`+T(x+5,y+2,o.elev,{size:7}); });
-  if(ob) pv+=G('obst',ob);
-  /* feeders */
-  (c.feeders||[]).forEach(fd=>{ if(!fd.arc) return; const pts=arcPts(fd,Pn); if(!pts) return; const sp=pts.map(TP); const m=sp[15], m2=sp[16]; const ang=Math.atan2(m2[1]-m[1],m2[0]-m[0]);
-    const nx=-Math.sin(ang)*14, ny2=Math.cos(ang)*14; const lab=[fd.noPT?'NoPT':null,`${fd.arc.radius} DME ARC`,fd.dist?`(${fd.dist})`:null,fd.alt?String(fd.alt):null].filter(Boolean);
-    pv+=G('feeder',`<path d="M${sp.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' L')}" fill="none" stroke="${ink}" stroke-width="1"/><path d="M${m2[0]} ${m2[1]} l${(-Math.cos(ang)*7+Math.sin(ang)*3).toFixed(1)} ${(-Math.sin(ang)*7-Math.cos(ang)*3).toFixed(1)} M${m2[0]} ${m2[1]} l${(-Math.cos(ang)*7-Math.sin(ang)*3).toFixed(1)} ${(-Math.sin(ang)*7+Math.cos(ang)*3).toFixed(1)}" stroke="${ink}" fill="none"/>`
-      + lab.map((l,i)=>T(m[0]+nx, m[1]+ny2-((lab.length-1)*4.5)+i*9+3, l,{size:7.3,bold:i===0&&fd.noPT,anchor:'middle'})).join(''));
-  });
-  if(ptg){ const g=ptg, Q=k=>TP(g[k]); const arrow=(a,b)=>{ const A1=TP(a),B1=TP(b); const an=Math.atan2(B1[1]-A1[1],B1[0]-A1[0]); return `<path d="M${B1[0]} ${B1[1]} l${(-Math.cos(an)*7+Math.sin(an)*3).toFixed(1)} ${(-Math.sin(an)*7-Math.cos(an)*3).toFixed(1)} M${B1[0]} ${B1[1]} l${(-Math.cos(an)*7-Math.sin(an)*3).toFixed(1)} ${(-Math.sin(an)*7+Math.cos(an)*3).toFixed(1)}" stroke="${ink}" fill="none" stroke-width="1.2"/>`; };
-    const pt=c.pt; const L1=Q('q0'),L2=Q('q1'),B0=Q('b0'),B1=Q('b1'),R0=Q('r0'),R1=Q('r1');
-    pv+=G('pt',`<line x1="${L1[0]}" y1="${L1[1]}" x2="${L2[0]}" y2="${L2[1]}" stroke="${ink}" stroke-width="2"/>${arrow(g.q0,g.q1)}<line x1="${B0[0]}" y1="${B0[1]}" x2="${B1[0]}" y2="${B1[1]}" stroke="${ink}" stroke-width="2"/>${arrow(g.b0,g.b1)}<line x1="${R0[0]}" y1="${R0[1]}" x2="${R1[0]}" y2="${R1[1]}" stroke="${ink}" stroke-width="2"/>${arrow(g.r0,g.r1)}`
-      + T(L2[0]+(L2[0]>L1[0]?4:-4),L2[1]-4,fmtCrs(pt.outbound),{size:7.5,bold:true,anchor:L2[0]>L1[0]?'start':'end'})
-      + T(B1[0],B1[1]-6,fmtCrs(g.th),{size:7.5,bold:true,anchor:'middle'})+T(R1[0],R1[1]+11,fmtCrs(g.th+180),{size:7.5,bold:true,anchor:'middle'})
-      + T((B0[0]+R1[0])/2,(B0[1]+R1[1])/2+20,`${pt.alt} · Remain within ${pt.within||10} NM`,{size:6.8,anchor:'middle',italic:true})); }
-  (c.feeders||[]).forEach(fd=>{ if(fd.arc) return; const a=Pn[fd.from], b=Pn[fd.to]; if(!a||!b) return; const A1=TP(a), B1=TP(b);
-    const mx=(A1[0]+B1[0])/2, my=(A1[1]+B1[1])/2; const ang=Math.atan2(B1[1]-A1[1],B1[0]-A1[0]); const nx=-Math.sin(ang)*12, ny2=Math.cos(ang)*12;
-    const ax=mx+Math.cos(ang)*8, ay=my+Math.sin(ang)*8;
-    const lab=[fd.noPT?'NoPT':null, `${fmtCrs(fd.course)} (${fd.dist})`, fd.alt?String(fd.alt):null].filter(Boolean);
-    pv+=G('feeder', `<line x1="${A1[0]}" y1="${A1[1]}" x2="${B1[0]}" y2="${B1[1]}" stroke="${ink}" stroke-width=".9"/><path d="M${ax} ${ay} l${(-Math.cos(ang)*7+Math.sin(ang)*3).toFixed(1)} ${(-Math.sin(ang)*7-Math.cos(ang)*3).toFixed(1)} M${ax} ${ay} l${(-Math.cos(ang)*7-Math.sin(ang)*3).toFixed(1)} ${(-Math.sin(ang)*7+Math.cos(ang)*3).toFixed(1)}" stroke="${ink}" stroke-width=".9" fill="none"/>`
-      + lab.map((l,i)=>T(mx+nx, my+ny2-((lab.length-1)*4.5)+i*9+3, l,{size:7.5,bold:i===0&&fd.noPT,anchor:'middle'})).join(''));
-  });
-  /* final course + feather */
-  const outer=TP(vec(back,far+(isLoc?0.4:0.6))), thr=TP(Pn.THR);
-  let fin=`<line x1="${outer[0]}" y1="${outer[1]}" x2="${thr[0]}" y2="${thr[1]}" stroke="${ink}" stroke-width="2.2"/>`;
-  if(isLoc){ const base=P.bc?Pn.RWYEND:[0,0], dir=P.bc?crs:back, o0=P.bc?0.4:far+0.4, o1=P.bc?3:far+3;
-    const v0=vec(dir,o0), v1=vec(dir,o1); const f0=[base[0]+v0[0],base[1]+v0[1]], f1=[base[0]+v1[0],base[1]+v1[1]]; const pr=vec(dir+90,0.55), pl=vec(dir-90,0.55);
-    if(P.bc){ const e=TP(Pn.RWYEND), q=TP(f1); fin+=`<line x1="${e[0]}" y1="${e[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${ink}" stroke-width=".8" stroke-dasharray="3 2"/>`; }
-    const a1=TP(f0), a2=TP([f1[0]+pr[0],f1[1]+pr[1]]), a3=TP(f1), a4=TP([f1[0]+pl[0],f1[1]+pl[1]]);
-    fin+=`<polygon points="${a1} ${a2} ${a3}" fill="${ink}"/><polygon points="${a1} ${a3} ${a4}" fill="none" stroke="${ink}" stroke-width=".8"/>`; }
-  const fafF=fixes.find(f=>has(f,'FAF'));
-  const mid=TP(vec(back,((fafF?.dist||far/2)+far)/2)); const perp=vec(back+90,1);
-  fin+=T(mid[0]+perp[0]*16, mid[1]-perp[1]*16+3, fmtCrs(crs),{size:10,bold:true,anchor:'middle'});
-  if(isLoc && P.nav?.name) fin+=T(mid[0]+perp[0]*16, mid[1]-perp[1]*16+12, (P.nav.name.split(' ').pop()),{size:6.5,anchor:'middle'});
-  pv+=G('final',fin);
-  /* hold */
-  if(c.hold && Pn[c.hold.fix]){ const h=c.hold; const path=racetrackPath(TP,Pn[h.fix],h.inbound,h.turn,3.2,1.6);
-    const pts=racetrackPts(Pn[h.fix],h.inbound,h.turn,3.2,1.6).map(TP); const lx=(pts[2][0]+pts[3][0])/2, ly=(pts[2][1]+pts[3][1])/2;
-    pv+=G('hold', `<path d="${path}" fill="none" stroke="${ink}" stroke-width="${h.inLieuPT?2:1}"/>`+T(lx,ly-6,`${h.alt||''}`,{size:7.5,bold:true,anchor:'middle'})+T(lx,ly+3,`${fmtCrs(h.inbound)} ${h.leg||''}`,{size:6.8,anchor:'middle'})+(h.inLieuPT?T(lx,ly+11,'Hold in lieu of PT',{size:6.2,anchor:'middle',italic:true}):''));
-  }
-  /* missed path */
-  if(c.missed?.hold && Pn[c.missed.hold.fix]){ const mh=c.missed.hold; const e=TP(Pn.RWYEND), m=TP(Pn[mh.fix]);
-    pv+=G('missedPath', `<path d="M${e[0]} ${e[1]} L${m[0]} ${m[1]}" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" fill="none"/><path d="${racetrackPath(TP,Pn[mh.fix],mh.inbound,mh.turn,3,1.4)}" fill="none" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3"/>`);
-  }
-  /* runway */
-  { const a=TP(Pn.THR), b=TP(Pn.RWYEND); pv+=G('airport',`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${ink}" stroke-width="5"/>`); }
-  /* fixes */
-  fixes.forEach(f=>{ const p=Pn[f.id]; if(!p) return; const [x,y]=TP(p); const id=has(f,'MAP')?'map':has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'final';
-    if(has(f,'MAP') && f.dist<0.6 && !f.navType){ pv+=G('map',T(x+perp[0]*14,y-perp[1]*14-8,f.id+' (MAP)',{size:7,bold:true,anchor:'middle'})); return; }
-    const sym = f.navType ? navSym(f.navType,x,y) : isRnav ? `<path d="M${x} ${y-6} L${x+1.6} ${y-1.6} L${x+6} ${y} L${x+1.6} ${y+1.6} L${x} ${y+6} L${x-1.6} ${y+1.6} L${x-6} ${y} L${x-1.6} ${y-1.6} Z" fill="${ink}"/>`
-                       : `<polygon points="${x},${y-5} ${x+4.5},${y+3} ${x-4.5},${y+3}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
-    const roles=(f.roles||[]).filter(r=>r!=='SDF').join('/');
-    const lx=x+perp[0]*18, ly=y-perp[1]*18;
-    pv+=G(id, sym+T(lx,ly-4,f.id+(roles?` (${roles})`:''),{size:7.6,bold:true,anchor:'middle'})+((f.tag||f.dme)?T(lx,ly+5,f.tag||f.dme,{size:6.5,anchor:'middle'}):''));
-  });
-  (c.extraFixes||[]).forEach(f=>{ const p=Pn[f.id]; if(!p) return; const [x,y]=TP(p); const id=has(f,'IAF')?'iaf':'missedPath';
-    const sym = isRnav ? `<path d="M${x} ${y-6} L${x+1.6} ${y-1.6} L${x+6} ${y} L${x+1.6} ${y+1.6} L${x} ${y+6} L${x-1.6} ${y+1.6} L${x-6} ${y} L${x-1.6} ${y-1.6} Z" fill="${ink}"/>`
-                       : `<polygon points="${x},${y-5} ${x+4.5},${y+3} ${x-4.5},${y+3}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
-    pv+=G(id, sym+T(x+9,y-3,f.id+(has(f,'IAF')?' (IAF)':''),{size:7.6,bold:true}));
-  });
-  (c.navaids||[]).forEach(n=>{ const p=Pn[n.id]; if(!p) return; const [x,y]=TP(p);
-    let hex=''; for(let i=0;i<6;i++){ const a=rad(60*i); hex+=`${(x+7*Math.cos(a)).toFixed(1)},${(y+7*Math.sin(a)).toFixed(1)} `; }
-    const isIaf=(c.feeders||[]).some(fd=>fd.from===n.id);
-    pv+=G(isIaf?'iaf':'missedPath', navSym(n.type,x,y)
-      + `<rect x="${x+10}" y="${y-27}" width="68" height="26" fill="#fff" stroke="${ink}" stroke-width=".8"/>`+T(x+44,y-19,`${n.name}${isIaf?' (IAF)':''}`,{size:6.8,bold:true,anchor:'middle'})+T(x+44,y-10.5,`${n.freq} ${n.id}`,{size:7,anchor:'middle'})+T(x+44,y-3,n.chan||'',{size:6,anchor:'middle'}));
-  });
-  /* MSA / TAA */
-  const sectorCircle=(cx,cy,r,sectors,title,lab)=>{ let g=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
+  // The MSA/TAA circle gets its own column on whichever top corner is emptier; the chart is fitted into the rest.
+  const hasCircle=!!(c.msa||c.taa); const fit=(bx,bw)=>{ const bh=300, by=184; const s0=Math.min(bw/Math.max(1,mxx-mnx), bh/Math.max(1,mxy-mny)); const cx0=(mnx+mxx)/2, cy0=(mny+mxy)/2; return {sc:s0,TP:([x,y])=>[bx+bw/2+(x-cx0)*s0, by+bh/2-(y-cy0)*s0]}; };
+  let msaLeft=false;
+  if(hasCircle){ const full=fit(20,560); const pts=fp.map(full.TP); const near=cx=>pts.filter(q=>Math.abs(q[0]-cx)<125&&q[1]<330).length; msaLeft=near(64)<near(536); }
+  const fitted=hasCircle?(msaLeft?fit(132,448):fit(20,448)):fit(20,560);
+  const sc=fitted.sc, TP=fitted.TP;
+  if(c.pt) ptg=ptGeom(c.pt,Pn,Math.max(.35,10/sc));   // keep the procedure-turn legs visibly off the course on zoomed-out charts
+  /* Labels are placed by a collision-avoiding placer: geometry (course lines, holds, symbols, the MSA circle)
+     reserves its space first, then each label tries candidate spots and takes the first free one. */
+  const pl=labelPlacer([8,168,592,496], T);
+  const clipId="pclip-"+String(c.id||"x").replace(/[^A-Za-z0-9-]/g,"");
+  let pv=`<clipPath id="${clipId}"><rect x="4" y="164" width="592" height="336"/></clipPath>`+hit(4,164,592,336)+R(4,164,592,336)+`<g clip-path="url(#${clipId})">`;
+  pv+=T(10,174,'PLAN VIEW',{size:6.5,italic:true}); pl.reserve([8,166,56,177]);
+  const geo=[], lab=[]; const addG=(id,x)=>geo.push(G(id,x)), addL=(id,x)=>{ if(x) lab.push(G(id,x)); };
+  const head=(B1,an,w=1)=>`<path d="M${f1(B1[0])} ${f1(B1[1])} l${f1(-Math.cos(an)*7+Math.sin(an)*3)} ${f1(-Math.sin(an)*7-Math.cos(an)*3)} M${f1(B1[0])} ${f1(B1[1])} l${f1(-Math.cos(an)*7-Math.sin(an)*3)} ${f1(-Math.sin(an)*7+Math.cos(an)*3)}" stroke="${ink}" fill="none" stroke-width="${w}"/>`;
+  const sampleRT=(F0,inb,turn,L,Wd)=>{ const [B0,A0,A2,B2]=racetrackPts(F0,inb,turn,L,Wd); const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t], sg=turn==='L'?-1:1, out=[];
+    for(let i=0;i<=6;i++) out.push(lerp(B0,A0,i/6)); const c1=lerp(A0,A2,.5), h0=Math.atan2(A0[0]-c1[0],A0[1]-c1[1])*180/Math.PI; for(let i=1;i<=8;i++){ const v=vec(h0+sg*180*i/8,Wd/2); out.push([c1[0]+v[0],c1[1]+v[1]]); }
+    for(let i=1;i<=6;i++) out.push(lerp(A2,B2,i/6)); const c2=lerp(B2,B0,.5), h1=Math.atan2(B2[0]-c2[0],B2[1]-c2[1])*180/Math.PI; for(let i=1;i<=8;i++){ const v=vec(h1+sg*180*i/8,Wd/2); out.push([c2[0]+v[0],c2[1]+v[1]]); }
+    return out.map(TP); };
+  const fafF=fixes.find(f=>has(f,'FAF')); const perp=vec(back+90,1); const pside=[perp[0],-perp[1]];   // screen direction of the preferred fix-label side
+  /* MSA / TAA circle: fixed in the emptier top corner */
+  const mcx=msaLeft?64:536;
+  const sectorCircle=(cx,cy,r,sectors,title,labf)=>{ let g=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
     if(sectors.length>1) sectors.forEach(sct=>{ const rd=norm360(sct.from+180); const v=[Math.sin(rad(rd)),-Math.cos(rad(rd))];
-      g+=`<line x1="${cx}" y1="${cy}" x2="${(cx+v[0]*r).toFixed(1)}" y2="${(cy+v[1]*r).toFixed(1)}" stroke="${ink}" stroke-width=".8"/>`+T(cx+v[0]*(r-9),cy+v[1]*(r-9)+2,fmtCrs(sct.from),{size:6,anchor:'middle'}); });
+      g+=`<line x1="${cx}" y1="${cy}" x2="${f1(cx+v[0]*r)}" y2="${f1(cy+v[1]*r)}" stroke="${ink}" stroke-width=".8"/>`+T(cx+v[0]*(r-9),cy+v[1]*(r-9)+2,fmtCrs(sct.from),{size:6,anchor:'middle'}); });
     sectors.forEach(sct=>{ const span=norm360(sct.to-sct.from)||360; const md=norm360(sct.from+span/2+180); const v=[Math.sin(rad(md)),-Math.cos(rad(md))];
-      g+=T(cx+v[0]*r*.5,cy+v[1]*r*.5+3,lab(sct),{size:8,bold:true,anchor:'middle'}); });
-    g+=T(cx,cy-r-4,title,{size:6.6,bold:true,anchor:'middle'}); return g; };
-  const scr=fp.map(TP); const crowd=(px,py)=>scr.filter(q=>Math.hypot(q[0]-px,q[1]-py)<120).length; const mcx=crowd(64,232)<crowd(536,232)?64:536;
-  if(c.msa) pv+=G('msa', sectorCircle(mcx,232,46,c.msa.sectors||[],`MSA ${c.msa.center} ${c.msa.radius} NM`,sct=>String(sct.alt)));
-  else if(c.taa) pv+=G('msa', sectorCircle(mcx,232,46,c.taa.areas||[],`TAA ${c.taa.center} ${c.taa.radius} NM`,sct=>String(sct.alt)) + (c.taa.areas||[]).map((a,i)=>T(mcx,294+i*8,`${a.name}: ${a.iaf} ${a.alt}`,{size:6.3,anchor:'middle'})).join(''));
-  if(F.equipment) pv+=G('notes', `<rect x="${mcx-55}" y="${c.taa?322:300}" width="110" height="14" fill="#fff" stroke="${ink}" stroke-width=".8"/>`+T(mcx,(c.taa?332:310),F.equipment.toUpperCase(),{size:6.8,bold:true,anchor:'middle'}));
-  pv+='</g>';
+      g+=T(cx+v[0]*r*.5,cy+v[1]*r*.5+3,labf(sct),{size:8,bold:true,anchor:'middle'}); });
+    return g+T(cx,cy-r-4,title,{size:6.6,bold:true,anchor:'middle'}); };
+  let msaG='';
+  if(c.msa) msaG=sectorCircle(mcx,232,46,c.msa.sectors||[],`MSA ${c.msa.center} ${c.msa.radius} NM`,sct=>String(sct.alt));
+  else if(c.taa) msaG=sectorCircle(mcx,232,46,c.taa.areas||[],`TAA ${c.taa.center} ${c.taa.radius} NM`,sct=>String(sct.alt))+(c.taa.areas||[]).map((a,i)=>T(mcx,294+i*8,`${a.name}: ${a.iaf} ${a.alt}`,{size:6.3,anchor:'middle'})).join('');
+  if(msaG) pl.reserve([mcx-58,174,mcx+58,c.taa?302:280]);
+  if(F.equipment){ const ey=c.taa?322:(msaG?300:184); msaG+=G('notes',`<rect x="${mcx-55}" y="${ey-10}" width="110" height="14" fill="#fff" stroke="${ink}" stroke-width=".8"/>`+T(mcx,ey,F.equipment.toUpperCase(),{size:6.8,bold:true,anchor:'middle'})); pl.reserve([mcx-57,ey-12,mcx+57,ey+6]); }
+  /* final course + localizer feather */
+  const outer=TP(vec(back,isLoc&&!P.bc?Math.max(far+0.4,feaO0):far+0.6)), thr=TP(Pn.THR);
+  let fin=`<line x1="${f1(outer[0])}" y1="${f1(outer[1])}" x2="${f1(thr[0])}" y2="${f1(thr[1])}" stroke="${ink}" stroke-width="2.2"/>`; pl.line(outer,thr,3);
+  if(isLoc){ const base=P.bc?Pn.RWYEND:[0,0], dir=P.bc?crs:back, o0=feaO0, o1=P.bc?3:feaO1;
+    const v0=vec(dir,o0), v1=vec(dir,o1); const f0=[base[0]+v0[0],base[1]+v0[1]], fe=[base[0]+v1[0],base[1]+v1[1]]; const prv=vec(dir+90,0.55), plv=vec(dir-90,0.55);
+    if(P.bc){ const e=TP(Pn.RWYEND), q=TP(fe); fin+=`<line x1="${f1(e[0])}" y1="${f1(e[1])}" x2="${f1(q[0])}" y2="${f1(q[1])}" stroke="${ink}" stroke-width=".8" stroke-dasharray="3 2"/>`; pl.line(e,q,2); }
+    const a1=TP(f0), a2=TP([fe[0]+prv[0],fe[1]+prv[1]]), a3=TP(fe), a4=TP([fe[0]+plv[0],fe[1]+plv[1]]); const pp=p=>f1(p[0])+','+f1(p[1]);
+    fin+=`<polygon points="${pp(a1)} ${pp(a2)} ${pp(a3)}" fill="${ink}"/><polygon points="${pp(a1)} ${pp(a3)} ${pp(a4)}" fill="none" stroke="${ink}" stroke-width=".8"/>`;
+    pl.poly([a1,a2,a3,a4,a1],3); }
+  addG('final',fin);
+  /* runway */
+  { const a=TP(Pn.THR), b=TP(Pn.RWYEND); addG('airport',`<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${ink}" stroke-width="5"/>`); pl.line(a,b,4); }
+  /* feeder routes and DME arcs */
+  const feedGeo=[];
+  (c.feeders||[]).forEach(fd=>{ if(fd.arc){ const pts=arcPts(fd,Pn); if(!pts) return; const sp=pts.map(TP); const m=sp[15], m2=sp[16]; const ang=Math.atan2(m2[1]-m[1],m2[0]-m[0]);
+      addG('feeder',`<path d="M${sp.map(p=>f1(p[0])+' '+f1(p[1])).join(' L')}" fill="none" stroke="${ink}" stroke-width="1"/>`+head(m2,ang)); pl.poly(sp,2); feedGeo.push({fd,sp}); return; }
+    const a=Pn[fd.from], b=Pn[fd.to]; if(!a||!b) return; const A1=TP(a), B1=TP(b); const ang=Math.atan2(B1[1]-A1[1],B1[0]-A1[0]);
+    const ax=(A1[0]+B1[0])/2+Math.cos(ang)*8, ay=(A1[1]+B1[1])/2+Math.sin(ang)*8;
+    addG('feeder',`<line x1="${f1(A1[0])}" y1="${f1(A1[1])}" x2="${f1(B1[0])}" y2="${f1(B1[1])}" stroke="${ink}" stroke-width=".9"/>`+head([ax,ay],ang,.9)); pl.line(A1,B1,2); feedGeo.push({fd,A1,B1,ang}); });
+  /* hold, procedure turn, missed approach path */
+  let holdPts=null;
+  if(c.hold && Pn[c.hold.fix]){ const h=c.hold; addG('hold',`<path d="${racetrackPath(TP,Pn[h.fix],h.inbound,h.turn,3.2,1.6)}" fill="none" stroke="${ink}" stroke-width="${h.inLieuPT?2:1}"/>`); holdPts=sampleRT(Pn[h.fix],h.inbound,h.turn,3.2,1.6); pl.poly(holdPts,2.5); }
+  if(ptg){ const g=ptg, Q=k=>TP(g[k]); const arw=(a,b)=>{ const A1=TP(a),B1=TP(b); return head(B1,Math.atan2(B1[1]-A1[1],B1[0]-A1[0]),1.2); };
+    const L1=Q('q0'),L2=Q('q1'),B0=Q('b0'),B1=Q('b1'),R0=Q('r0'),R1=Q('r1'); const ln=(a,b)=>`<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${ink}" stroke-width="2"/>`;
+    addG('pt',ln(L1,L2)+arw(g.q0,g.q1)+ln(B0,B1)+arw(g.b0,g.b1)+ln(R0,R1)+arw(g.r0,g.r1));
+    pl.line(L1,L2,3); pl.line(B0,B1,3); pl.line(R0,R1,3); }
+  if(c.missed?.hold && Pn[c.missed.hold.fix]){ const mh=c.missed.hold; const e=TP(Pn.RWYEND), m=TP(Pn[mh.fix]);
+    addG('missedPath',`<path d="M${f1(e[0])} ${f1(e[1])} L${f1(m[0])} ${f1(m[1])}" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" fill="none"/><path d="${racetrackPath(TP,Pn[mh.fix],mh.inbound,mh.turn,3,1.4)}" fill="none" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3"/>`);
+    pl.line(e,m,2); pl.poly(sampleRT(Pn[mh.fix],mh.inbound,mh.turn,3,1.4),2); }
+  /* fix and navaid symbols */
+  const star=(x,y)=>`<path d="M${f1(x)} ${f1(y-6)} L${f1(x+1.6)} ${f1(y-1.6)} L${f1(x+6)} ${f1(y)} L${f1(x+1.6)} ${f1(y+1.6)} L${f1(x)} ${f1(y+6)} L${f1(x-1.6)} ${f1(y+1.6)} L${f1(x-6)} ${f1(y)} L${f1(x-1.6)} ${f1(y-1.6)} Z" fill="${ink}"/>`;
+  const tri=(x,y)=>`<polygon points="${f1(x)},${f1(y-5)} ${f1(x+4.5)},${f1(y+3)} ${f1(x-4.5)},${f1(y+3)}" fill="#fff" stroke="${ink}" stroke-width="1"/>`;
+  const fixLabels=[];
+  fixes.forEach(f=>{ const p=Pn[f.id]; if(!p) return; const [x,y]=TP(p); const id=has(f,'MAP')?'map':has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'final';
+    if(has(f,'MAP') && f.dist<0.6 && !f.navType){ fixLabels.push({id,x,y,lines:[{t:f.id+' (MAP)',size:7,bold:true}],gap:9}); return; }
+    addG(id, f.navType?navSym(f.navType,x,y):isRnav?star(x,y):tri(x,y)); pl.reserve([x-7,y-7,x+7,y+7]);
+    const roles=(f.roles||[]).filter(r=>r!=='SDF').join('/');
+    fixLabels.push({id,x,y,lines:[{t:f.id+(roles?` (${roles})`:''),size:7.6,bold:true},...((f.tag||f.dme)?[{t:f.tag||f.dme,size:6.5}]:[])],gap:10}); });
+  (c.extraFixes||[]).forEach(f=>{ const p=Pn[f.id]; if(!p) return; const [x,y]=TP(p); const id=has(f,'IAF')?'iaf':'missedPath';
+    addG(id, isRnav?star(x,y):tri(x,y)); pl.reserve([x-7,y-7,x+7,y+7]); fixLabels.push({id,x,y,lines:[{t:f.id+(has(f,'IAF')?' (IAF)':''),size:7.6,bold:true}],gap:9}); });
+  const navBoxes=[];
+  (c.navaids||[]).forEach(n=>{ const p=Pn[n.id]; if(!p) return; const [x,y]=TP(p); const isIaf=(c.feeders||[]).some(fd=>fd.from===n.id);
+    addG(isIaf?'iaf':'missedPath', navSym(n.type,x,y)); pl.reserve([x-9,y-9,x+9,y+9]); navBoxes.push({id:isIaf?'iaf':'missedPath',x,y,lines:[{t:`${n.name}${isIaf?' (IAF)':''}`,size:6.8,bold:true},{t:`${n.freq} ${n.id}`,size:7},...(n.chan?[{t:n.chan,size:6}]:[])]}); });
+  /* labels, most important first */
+  fixLabels.forEach(L=>{ const c0=pl.place(L.lines, pl.around(L.x,L.y,L.gap,L.lines,pside)); addL(L.id,pl.render(L.lines,c0)); });
+  navBoxes.forEach(N=>{ const c0=pl.place(N.lines, pl.corners(N.x,N.y,12,N.lines), {pad:3}); const r=pl.block(c0.x,c0.y,c0.anchor,N.lines,3);
+    addL(N.id,`<rect x="${f1(r[0])}" y="${f1(r[1])}" width="${f1(r[2]-r[0])}" height="${f1(r[3]-r[1])}" fill="#fff" stroke="${ink}" stroke-width=".8"/>`+pl.render(N.lines,c0)); });
+  { const crsLines=[{t:fmtCrs(crs),size:10,bold:true},...(isLoc&&P.nav?.name?[{t:P.nav.name.split(' ').pop(),size:6.5}]:[])];
+    const d0=fafF?.dist||far/2, seg=(far-d0>1)?[d0,far]:[far*.2,Math.max(far*.2+.5,d0-.6)], cands=[]; [.5,.35,.65,.2,.8].forEach(t=>{ const q=TP(vec(back,seg[0]+(seg[1]-seg[0])*t)); [-1,1].forEach(sd=>cands.push(pl.centered(q[0]+pside[0]*17*sd,q[1]+pside[1]*17*sd,crsLines))); });
+    addL('final',pl.render(crsLines,pl.place(crsLines,cands))); }
+  if(holdPts){ const h=c.hold; const hl=[{t:String(h.alt||''),size:7.5,bold:true},{t:`${fmtCrs(h.inbound)} ${h.leg||''}`.trim(),size:6.8},...(h.inLieuPT?[{t:'Hold in lieu of PT',size:6.2,italic:true}]:[])];
+    const ctr=[holdPts.reduce((s,p)=>s+p[0],0)/holdPts.length,holdPts.reduce((s,p)=>s+p[1],0)/holdPts.length]; const rr=unionRect(holdPts);
+    addL('hold',pl.render(hl,pl.place(hl,[pl.centered(ctr[0],ctr[1],hl),...pl.around(ctr[0],ctr[1],(rr[3]-rr[1])/2+4,hl),...pl.around(ctr[0],ctr[1],(rr[2]-rr[0])/2+6,hl)]))); }
+  if(ptg){ const g=ptg, Q=k=>TP(g[k]); const pt=c.pt;
+    [[fmtCrs(pt.outbound),Q('q1')],[fmtCrs(g.th),Q('b1')],[fmtCrs(g.th+180),Q('r1')]].forEach(([t,p])=>{ const ll=[{t,size:7.5,bold:true}]; addL('pt',pl.render(ll,pl.place(ll,pl.around(p[0],p[1],8,ll)))); });
+    const ll=[{t:`${pt.alt} · Remain within ${pt.within||10} NM`,size:6.8,italic:true}]; const m=Q('b0');
+    addL('pt',pl.render(ll,pl.place(ll,[...pl.around(m[0],m[1],18,ll),...pl.around(m[0],m[1],32,ll)]))); }
+  feedGeo.forEach(G0=>{ const fd=G0.fd; const ll=[...(fd.noPT?[{t:'NoPT',size:7.4,bold:true}]:[]),{t:fd.arc?`${fd.arc.radius} DME ARC`:`${fmtCrs(fd.course)} (${fd.dist})`,size:7.4},...(fd.arc&&fd.dist?[{t:`(${fd.dist})`,size:7}]:[]),...(fd.alt?[{t:String(fd.alt),size:7.4,bold:true}]:[])];
+    const cands=[];
+    if(fd.arc){ [15,10,20,6,24].forEach(i=>{ const p=G0.sp[i], q=G0.sp[i+1]||G0.sp[i-1]; const an=Math.atan2(q[1]-p[1],q[0]-p[0]); [1,-1].forEach(sd=>cands.push(pl.centered(p[0]-Math.sin(an)*18*sd,p[1]+Math.cos(an)*18*sd,ll))); }); }
+    else { [.5,.4,.6,.3,.7,.2,.8].forEach(t=>{ const x=G0.A1[0]+(G0.B1[0]-G0.A1[0])*t, y=G0.A1[1]+(G0.B1[1]-G0.A1[1])*t; [1,-1].forEach(sd=>cands.push(pl.centered(x-Math.sin(G0.ang)*16*sd,y+Math.cos(G0.ang)*16*sd,ll))); }); }
+    addL('feeder',pl.render(ll,pl.place(ll,cands))); });
+  /* obstacles last: drawn only where they fit without covering anything */
+  let ob='';
+  (c.obstacles||[]).forEach((o,i)=>{ const p=Pn['OB'+i]; if(!p) return; const [x,y]=TP(p); const sr=[x-5,y-7,x+5,y+5];
+    if(!pl.free(sr)) return; const ll=[{t:String(o.elev),size:o.highest?8:7,bold:!!o.highest}];
+    const c0=pl.place(ll,[{x:x+6,y:y-6,anchor:'start'},{x:x-6,y:y-6,anchor:'end'},pl.centered(x,y-13,ll),pl.centered(x,y+11,ll)],{optional:true,extra:[sr]}); if(!c0) return;
+    ob+=(o.highest?`<path d="M${f1(x-4)} ${f1(y+3)} L${f1(x)} ${f1(y-6)} L${f1(x+4)} ${f1(y+3)}" fill="none" stroke="${ink}" stroke-width="1.4"/><circle cx="${f1(x)}" cy="${f1(y+3)}" r="1.6" fill="${ink}"/>`
+      :`<path d="M${f1(x-3)} ${f1(y+2)} L${f1(x)} ${f1(y-4)} L${f1(x+3)} ${f1(y+2)}" fill="none" stroke="${ink}" stroke-width=".9"/>`)+pl.render(ll,c0); });
+  pv+=(ob?G('obst',ob):'')+geo.join('')+(msaG?G('msa',msaG):'')+lab.join('')+'</g>';
   s.push(G('plan',pv));
 
   /* ---------- profile ---------- */
   const xThr=430, xL=34, dmax=far+0.8;
   const X=d=>xThr-(d/dmax)*(xThr-xL);
   const tdze=+A.tdze;
-  const topAlt=Math.max(...fixes.map(f=>+f.alt||0), tdze+1500)+300;
+  const topAlt=Math.max(...fixes.map(f=>+f.alt||0), c.pt?+c.pt.alt||0:0, tdze+1500)+300;
   const yG=656, yT=552;
   const Y=a=>yG-(a-tdze)/(topAlt-tdze)*(yG-yT);
-  let pr=hit(4,502,592,180)+R(4,502,592,180)+T(10,512,'PROFILE',{size:6.5,italic:true});
-  pr+=`<line x1="16" y1="${yG}" x2="590" y2="${yG}" stroke="${ink}" stroke-width="1"/>`;
+  const pp=labelPlacer([6,505,594,681], T);
+  let pr=hit(4,502,592,180)+R(4,502,592,180)+T(10,512,'PROFILE',{size:6.5,italic:true}); pp.reserve([7,504,48,514]);
+  const pG=[], pLab=[]; const addPG=(id,x)=>pG.push(G(id,x)), addPL=(id,x)=>{ if(x) pLab.push(G(id,x)); };
+  pr+=`<line x1="16" y1="${yG}" x2="590" y2="${yG}" stroke="${ink}" stroke-width="1"/>`; pp.line([16,yG],[590,yG],1.5);
   const rwEnd=Math.min(586, xThr+((+A.rwyLength||5000)/6076)/dmax*(xThr-xL));
-  pr+=`<rect x="${xThr}" y="${yG-2}" width="${(rwEnd-xThr).toFixed(1)}" height="4" fill="${ink}"/>`+T(rwEnd,yG+12,`TDZE ${tdze}`,{size:7,anchor:"end"});
-  const Ls=lines(c);
-  const mdaL=Ls.mda, daL=Ls.da;
-  // fix lines + labels
-  fixes.forEach((f,i)=>{ const x=X(f.dist); const id=has(f,'MAP')?'map':has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'profile';
-    let g=`<line x1="${x}" y1="${yT-14}" x2="${x}" y2="${yG}" stroke="${ink}" stroke-width=".6" stroke-dasharray="2 2"/>`;
-    g+=T(x,yT-26,f.id,{size:7.4,bold:true,anchor:'middle'})+T(x,yT-18,[(f.roles||[]).join('/'),f.tag||f.dme||null].filter(Boolean).join(' · '),{size:6,anchor:'middle'});
-    if(c.pt && c.pt.fix===f.id){ const py=Y(c.pt.alt)-16; g+=`<path d="M${x-26} ${py} h18 l6 -6 M${x-8} ${py} l5 5" fill="none" stroke="${ink}" stroke-width="1.3"/>`+T(x-30,py-2,String(c.pt.alt),{size:7.5,bold:true,anchor:'end'})+T(x-17,py+12,`Remain within ${c.pt.within||10} NM`,{size:6,anchor:'middle',italic:true}); }
-    if(f.alt){ const ty=Y(f.alt)-5, tx=x-4; const str=String(f.alt); const w=str.length*4.4;
-      g+=T(tx,ty,str,{size:8,bold:true,anchor:'end'});
-      if(f.altType==='atOrAbove'||f.altType==='at') g+=`<line x1="${tx-w}" y1="${ty+2}" x2="${tx}" y2="${ty+2}" stroke="${ink}" stroke-width=".8"/>`;
-      if(f.altType==='atOrBelow'||f.altType==='at') g+=`<line x1="${tx-w}" y1="${ty-8}" x2="${tx}" y2="${ty-8}" stroke="${ink}" stroke-width=".8"/>`; }
-    pr+=G(id,g);
-    if(i<fixes.length-1) pr+=T((X(f.dist)+X(fixes[i+1].dist))/2, yG+12, (Math.round((f.dist-fixes[i+1].dist)*10)/10)+' NM',{size:6.6,anchor:'middle'});
-  });
+  pr+=`<rect x="${xThr}" y="${yG-2}" width="${f1(rwEnd-xThr)}" height="4" fill="${ink}"/>`; pp.reserve([xThr-1,yG-3,rwEnd+1,yG+3]);
+  const Ls=lines(c); const mdaL=Ls.mda, daL=Ls.da;
+  // missed approach icons (top right) reserve their corner first
+  const ic=c.missed?.icons||[]; const bw2=ic.length?Math.min(34,(590-460)/ic.length):0; if(ic.length) pp.reserve([590-ic.length*bw2-2,507,593,542]);
   // nonprecision path
   const mdaAlt = mdaL ? (mn(mdaL,'A')||mn(mdaL,'B')||mn(mdaL,'C')||{}).alt : null;
-  let path=''; let last=null;
-  fixes.forEach(f=>{ const x=X(f.dist); if(f.alt){ if(!last) path+=`M${x} ${Y(f.alt)}`; else { const xm=last.x+(x-last.x)*.35; path+=` L${xm.toFixed(1)} ${Y(f.alt).toFixed(1)} L${x} ${Y(f.alt).toFixed(1)}`; } last={x,alt:f.alt}; } });
+  let path='', last=null; const pathPts=[];
+  fixes.forEach(f=>{ const x=X(f.dist); if(f.alt){ if(!last){ path+=`M${f1(x)} ${f1(Y(f.alt))}`; pathPts.push([x,Y(f.alt)]); } else { const xm=last.x+(x-last.x)*.35; path+=` L${f1(xm)} ${f1(Y(f.alt))} L${f1(x)} ${f1(Y(f.alt))}`; pathPts.push([xm,Y(f.alt)],[x,Y(f.alt)]); } last={x,alt:f.alt}; } });
   const mapF=fixes.find(f=>has(f,'MAP'));
-  if(last && mdaAlt && mapF){ const xm=X(mapF.dist); const xd=last.x+(xm-last.x)*.3; path+=` L${xd.toFixed(1)} ${Y(mdaAlt).toFixed(1)} L${xm} ${Y(mdaAlt).toFixed(1)}`; }
-  if(path) pr+=G('profile',`<path d="${path}" fill="none" stroke="${ink}" stroke-width="1.2"/>`);
+  if(last && mdaAlt && mapF){ const xm=X(mapF.dist); const xd=last.x+(xm-last.x)*.3; path+=` L${f1(xd)} ${f1(Y(mdaAlt))} L${f1(xm)} ${f1(Y(mdaAlt))}`; pathPts.push([xd,Y(mdaAlt)],[xm,Y(mdaAlt)]); }
+  if(path){ addPG('profile',`<path d="${path}" fill="none" stroke="${ink}" stroke-width="1.2"/>`); pp.poly(pathPts,2.5); }
   // glidepath
-  if(daL && fafF && P.gsAngle){ const x1=X(fafF.dist), y1=Y(fafF.gsAlt||fafF.alt); const y2=Y(tdze+(+P.tch||50));
-    const gl=isLoc&&/ILS/i.test(P.type)?'GS':'GP';
-    let g=`<line x1="${x1}" y1="${y1}" x2="${xThr}" y2="${y2}" stroke="${ink}" stroke-width="1.8"/>`;
-    g+=`<path d="M${x1+3} ${y1-16} l-5 7 l5 0 l-5 8" fill="none" stroke="${ink}" stroke-width="1.3"/>`;
-    const mx=(x1+xThr)/2, my=(y1+y2)/2;
-    g+=T(mx+6,my+12,`${gl} ${(+P.gsAngle).toFixed(2)}°`,{size:7.4,bold:true})+T(mx+6,my+21,`TCH ${P.tch}`,{size:7});
-    pr+=G('gs',g);
-  }
-  if(fafF){ const x=X(fafF.dist), y=Y(fafF.alt||fafF.gsAlt||tdze+1500); pr+=G('faf',`<path d="M${x-4} ${y+6} h8 M${x} ${y+2} v8 M${x-3} ${y+3} l6 6 M${x+3} ${y+3} l-6 6" stroke="${ink}" stroke-width="1.6"/>`); }
-  if(c.vdp && mdaAlt){ const x=X(c.vdp), y=Y(mdaAlt); pr+=G('vdp',`<line x1="${x}" y1="${y-2}" x2="${x}" y2="${yG}" stroke="${ink}" stroke-width=".6"/>`+T(x,y-4,'V',{size:10,bold:true,anchor:'middle'})); }
-  if(mapF) pr+=G('map',T(X(mapF.dist)+2,yG-6,'MAP',{size:6.5,anchor:'start'}));
-  if(c.hold){ const hf=fixes.find(f=>f.id===c.hold.fix); if(hf){ const x=X(hf.dist), y=Y(hf.alt||c.hold.alt)-14; pr+=G('hold',`<rect x="${x+2}" y="${y-5}" width="26" height="10" rx="5" fill="none" stroke="${ink}" stroke-width="1.4"/>`); } }
-  if(Lt.vgsiAngle) pr+=G('als',T(xThr+2,yG+22,`VGSI ${(+Lt.vgsiAngle).toFixed(2)}° / TCH ${Lt.vgsiTch||''}`,{size:6.4}));
-  // missed icons
-  const ic=c.missed?.icons||[]; if(ic.length){ const bw2=Math.min(34,(590-460)/ic.length); let g='';
-    ic.forEach((m,i)=>{ const x=590-(ic.length-i)*bw2, y=510; g+=`<rect x="${x}" y="${y}" width="${bw2-2}" height="30" fill="#fff" stroke="${ink}" stroke-width=".9"/>`; const cx=x+(bw2-2)/2;
-      if(m.t==='climb') g+=`<path d="M${cx} ${y+16} v-10 m-3 3 l3 -3 l3 3" fill="none" stroke="${ink}" stroke-width="1.2"/>`+T(cx,y+26,m.alt,{size:6.8,bold:true,anchor:'middle'});
-      else if(m.t==='turn') g+=`<path d="M${cx-4} ${y+17} v-6 q0 -4 4 -4 h3 m-2 -3 l3 3 l-3 3" fill="none" stroke="${ink}" stroke-width="1.2" ${m.dir==='L'?`transform="translate(${2*cx} 0) scale(-1 1)"`:''}/>`+T(cx,y+26,m.alt||'',{size:6.8,bold:true,anchor:'middle'});
+  let gpLine=null;
+  if(daL && fafF && P.gsAngle){ const x1=X(fafF.dist), y1=Y(fafF.gsAlt||fafF.alt); const y2=Y(tdze+(+P.tch||50)); gpLine=[[x1,y1],[xThr,y2]];
+    addPG('gs',`<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${xThr}" y2="${f1(y2)}" stroke="${ink}" stroke-width="1.8"/><path d="M${f1(x1+3)} ${f1(y1-16)} l-5 7 l5 0 l-5 8" fill="none" stroke="${ink}" stroke-width="1.3"/>`);
+    pp.line(gpLine[0],gpLine[1],2.5); pp.reserve([x1-4,y1-17,x1+5,y1]); }
+  if(fafF){ const x=X(fafF.dist), y=Y(fafF.alt||fafF.gsAlt||tdze+1500); addPG('faf',`<path d="M${f1(x-4)} ${f1(y+6)} h8 M${f1(x)} ${f1(y+2)} v8 M${f1(x-3)} ${f1(y+3)} l6 6 M${f1(x+3)} ${f1(y+3)} l-6 6" stroke="${ink}" stroke-width="1.6"/>`); pp.reserve([x-5,y+1,x+5,y+11]); }
+  if(c.vdp && mdaAlt){ const x=X(c.vdp), y=Y(mdaAlt); addPG('vdp',`<line x1="${f1(x)}" y1="${f1(y-2)}" x2="${f1(x)}" y2="${yG}" stroke="${ink}" stroke-width=".6"/>`+T(x,y-4,'V',{size:10,bold:true,anchor:'middle'})); pp.reserve([x-5,y-13,x+5,y-2]); }
+  // fix lines, names and distance labels (fixed positions along the bottom)
+  const heads=[];
+  fixes.forEach((f,i)=>{ const x=X(f.dist); const id=has(f,'MAP')?'map':has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'profile';
+    addPG(id,`<line x1="${f1(x)}" y1="${yT-14}" x2="${f1(x)}" y2="${yG}" stroke="${ink}" stroke-width=".6" stroke-dasharray="2 2"/>`);
+    heads.push({id,x,f,lines:[{t:f.id,size:7.4,bold:true},{t:[(f.roles||[]).join('/'),f.tag||f.dme||null].filter(Boolean).join(' · '),size:6}]});
+    if(i<fixes.length-1){ const dl=[{t:(Math.round((f.dist-fixes[i+1].dist)*10)/10)+' NM',size:6.6}]; addPL('profile',pp.render(dl,pp.place(dl,[pp.centered((x+X(fixes[i+1].dist))/2,yG+9,dl)],{optional:true}))); } });
+  heads.forEach(H=>{ const ll=H.lines, x=H.x; addPL(H.id,pp.render(ll,pp.place(ll,[{x,y:520,anchor:'middle'},{x,y:507,anchor:'middle'},{x:x+3,y:520,anchor:'start'},{x:x-3,y:520,anchor:'end'},{x:x+3,y:507,anchor:'start'},{x:x-3,y:507,anchor:'end'}]))); });
+  // fix altitudes with the FAA at-or-above (underline) / at-or-below (overline) marks
+  fixes.forEach(f=>{ if(!f.alt) return; const x=X(f.dist), y=Y(f.alt); const id=has(f,'FAF')?'faf':has(f,'SDF')?'sdf':has(f,'IAF')?'iaf':'profile'; const str=String(f.alt); const ll=[{t:str,size:8,bold:true}];
+    const c0=pp.place(ll,[{x:x-4,y:y-15,anchor:'end'},{x:x+4,y:y-15,anchor:'start'},{x:x-4,y:y+3,anchor:'end'},{x:x+4,y:y+3,anchor:'start'},{x:x-4,y:y-27,anchor:'end'},{x:x+4,y:y-27,anchor:'start'}]); if(!c0) return;
+    const w=str.length*4.4, xa=c0.anchor==='end'?c0.x-w:c0.x, xb=xa+w, base=c0.y+8*.86; let deco='';
+    if(f.altType==='atOrAbove'||f.altType==='at') deco+=`<line x1="${f1(xa)}" y1="${f1(base+2)}" x2="${f1(xb)}" y2="${f1(base+2)}" stroke="${ink}" stroke-width=".8"/>`;
+    if(f.altType==='atOrBelow'||f.altType==='at') deco+=`<line x1="${f1(xa)}" y1="${f1(base-7.5)}" x2="${f1(xb)}" y2="${f1(base-7.5)}" stroke="${ink}" stroke-width=".8"/>`;
+    addPL(id,pp.render(ll,c0)+deco); });
+  // procedure turn barb + "Remain within" note
+  if(c.pt){ const pf=fixes.find(f=>f.id===c.pt.fix); if(pf){ const x=X(pf.dist), y=Y(c.pt.alt); const ll=[{t:'',size:7},{t:String(c.pt.alt),size:7.5,bold:true},{t:`Remain within ${c.pt.within||10} NM`,size:6,italic:true}];
+    const c0=pp.place(ll,[{x:x-6,y:y-40,anchor:'end'},{x:x+6,y:y-40,anchor:'start'},{x:x-6,y:y+4,anchor:'end'},{x:x+6,y:y+4,anchor:'start'},{x:x+6,y:y+16,anchor:'start'},{x:x+30,y:y-40,anchor:'start'},{x:x+30,y:y+6,anchor:'start'},{x:x+60,y:y+6,anchor:'start'},{x:x-30,y:y-40,anchor:'end'}]);
+    if(c0){ const gx=c0.anchor==='end'?c0.x-26:c0.anchor==='middle'?c0.x-13:c0.x, gy=c0.y+5; addPL('pt',`<path d="M${f1(gx)} ${f1(gy)} h18 l6 -5 M${f1(gx+18)} ${f1(gy)} l5 4" fill="none" stroke="${ink}" stroke-width="1.3"/>`+pp.render(ll,c0)); } } }
+  // hold symbol at its fix
+  if(c.hold){ const hf=fixes.find(f=>f.id===c.hold.fix); if(hf){ const x=X(hf.dist), y=Y(hf.alt||c.hold.alt); const ll=[{t:'          ',size:7}];
+    const c0=pp.place(ll,[{x:x+4,y:y-24,anchor:'start'},{x:x-4,y:y-24,anchor:'end'},{x:x+4,y:y+6,anchor:'start'},{x:x+4,y:y-38,anchor:'start'}]);
+    if(c0){ const r=pp.block(c0.x,c0.y,c0.anchor,ll); addPL('hold',`<rect x="${f1(r[0]+1)}" y="${f1(r[1]+1)}" width="${f1(Math.min(26,r[2]-r[0]-2))}" height="10" rx="5" fill="none" stroke="${ink}" stroke-width="1.4"/>`); } } }
+  // glidepath label
+  if(gpLine){ const gl=isLoc&&/ILS/i.test(P.type)?'GS':'GP'; const ll=[{t:`${gl} ${(+P.gsAngle).toFixed(2)}°`,size:7.4,bold:true},{t:`TCH ${P.tch}`,size:7}]; const cands=[];
+    [.5,.4,.6,.3,.7,.2,.8].forEach(t=>{ const x=gpLine[0][0]+(gpLine[1][0]-gpLine[0][0])*t, y=gpLine[0][1]+(gpLine[1][1]-gpLine[0][1])*t; cands.push(pp.centered(x+4,y+15,ll),pp.centered(x-4,y-15,ll)); });
+    addPL('gs',pp.render(ll,pp.place(ll,cands))); }
+  if(mapF){ const x=X(mapF.dist), ll=[{t:'MAP',size:6.5}]; addPL('map',pp.render(ll,pp.place(ll,[{x:x+2,y:yG-12,anchor:'start'},{x:x-2,y:yG-12,anchor:'end'},{x:x+2,y:yG-22,anchor:'start'}]))); }
+  { const ll=[{t:`TDZE ${tdze}`,size:7}]; addPL('profile',pp.render(ll,pp.place(ll,[{x:rwEnd,y:yG+4,anchor:'end'},{x:rwEnd,y:yG-13,anchor:'end'},{x:xThr,y:yG+13,anchor:'start'}]))); }
+  if(Lt.vgsiAngle){ const ll=[{t:`VGSI ${(+Lt.vgsiAngle).toFixed(2)}° / TCH ${Lt.vgsiTch||''}`,size:6.4}]; addPL('als',pp.render(ll,pp.place(ll,[{x:xThr+2,y:yG+14,anchor:'start'},{x:588,y:yG+14,anchor:'end'},{x:20,y:yG+14,anchor:'start'}]))); }
+  // missed approach icons
+  if(ic.length){ let g='';
+    ic.forEach((m,i)=>{ const x=590-(ic.length-i)*bw2, y=510; g+=`<rect x="${f1(x)}" y="${y}" width="${f1(bw2-2)}" height="30" fill="#fff" stroke="${ink}" stroke-width=".9"/>`; const cx=x+(bw2-2)/2;
+      if(m.t==='climb') g+=`<path d="M${f1(cx)} ${y+16} v-10 m-3 3 l3 -3 l3 3" fill="none" stroke="${ink}" stroke-width="1.2"/>`+T(cx,y+26,m.alt,{size:6.8,bold:true,anchor:'middle'});
+      else if(m.t==='turn') g+=`<path d="M${f1(cx-4)} ${y+17} v-6 q0 -4 4 -4 h3 m-2 -3 l3 3 l-3 3" fill="none" stroke="${ink}" stroke-width="1.2" ${m.dir==='L'?`transform="translate(${f1(2*cx)} 0) scale(-1 1)"`:''}/>`+T(cx,y+26,m.alt||'',{size:6.8,bold:true,anchor:'middle'});
       else if(m.t==='direct') g+=T(cx,y+13,'DIR',{size:5.8,anchor:'middle'})+T(cx,y+23,m.fix,{size:6.6,bold:true,anchor:'middle'});
-      else if(m.t==='hold') g+=`<rect x="${cx-9}" y="${y+10}" width="18" height="9" rx="4.5" fill="none" stroke="${ink}" stroke-width="1.2"/>`;
+      else if(m.t==='hold') g+=`<rect x="${f1(cx-9)}" y="${y+10}" width="18" height="9" rx="4.5" fill="none" stroke="${ink}" stroke-width="1.2"/>`;
       else g+=T(cx,y+19,m.text||'',{size:6,anchor:'middle'}); });
-    pr+=G('missedIcons',g); }
+    pLab.push(G('missedIcons',g)); }
+  pr+=pG.join('')+pLab.join('');
   s.push(G('profile',pr));
 
   /* ---------- minimums ---------- */
@@ -1137,19 +1209,26 @@ function renderPlate(c){
   /* ---------- airport sketch + timing ---------- */
   const yb=Math.round(y0+hh+rowH*mins.length+6);
   let ap=hit(4,yb,296,64)+R(4,yb,296,64);
+  const pa=labelPlacer([6,yb+1,298,yb+63], T);
+  const elevL=[{t:`ELEV ${A.elev}`,size:7,bold:true},{t:`TDZE ${A.tdze}`,size:7}]; const elevC={x:10,y:yb+3,anchor:'start'}; pa.place(elevL,[elevC]); ap+=pa.render(elevL,elevC);
   const rws=A.runways||[{id:(A.rwy||'')+'',len:A.rwyLength||5000,wid:A.rwyWidth||100,hdg:(+P.course)}];
-  const main=rws[0]; const scl=Math.min(...rws.map(r=>Math.min(230/(r.len*Math.abs(Math.sin(rad(r.hdg)))+1), 46/(r.len*Math.abs(Math.cos(rad(r.hdg)))+1))));
-  const acx=150, acy=yb+34; const md=[Math.sin(rad(main.hdg)),-Math.cos(rad(main.hdg))];
+  const main=rws[0]; const scl=Math.min(...rws.map(r=>Math.min(190/(r.len*Math.abs(Math.sin(rad(r.hdg)))+1), 36/(r.len*Math.abs(Math.cos(rad(r.hdg)))+1))));
+  const acx=180, acy=yb+33; const md=[Math.sin(rad(main.hdg)),-Math.cos(rad(main.hdg))];
   const mA=[acx-md[0]*main.len*scl/2, acy-md[1]*main.len*scl/2], mB=[acx+md[0]*main.len*scl/2, acy+md[1]*main.len*scl/2];
-  ap+=`<line x1="${mA[0]}" y1="${mA[1]}" x2="${mB[0]}" y2="${mB[1]}" stroke="${ink}" stroke-width="${Math.min(6,Math.max(3,main.wid*scl*2.2))}"/>`;
-  rws.slice(1).forEach(r=>{ const at=r.at??.5; const p0=[mA[0]+(mB[0]-mA[0])*at, mA[1]+(mB[1]-mA[1])*at]; const d=[Math.sin(rad(r.hdg)),-Math.cos(rad(r.hdg))];
-    ap+=`<line x1="${p0[0]-d[0]*r.len*scl/2}" y1="${p0[1]-d[1]*r.len*scl/2}" x2="${p0[0]+d[0]*r.len*scl/2}" y2="${p0[1]+d[1]*r.len*scl/2}" stroke="${ink}" stroke-width="2.6"/>`;
-    const ids=r.id.split('-'); ap+=T(p0[0]-d[0]*(r.len*scl/2+7),p0[1]-d[1]*(r.len*scl/2+7)+3,ids[0],{size:6.6,anchor:'middle'})+T(p0[0]+d[0]*(r.len*scl/2+7),p0[1]+d[1]*(r.len*scl/2+7)+3,ids[1]||'',{size:6.6,anchor:'middle'}); });
-  const mids=main.id.split('-'); const landLow = String(A.rwy)===mids[0];
+  ap+=`<line x1="${f1(mA[0])}" y1="${f1(mA[1])}" x2="${f1(mB[0])}" y2="${f1(mB[1])}" stroke="${ink}" stroke-width="${f1(Math.min(6,Math.max(3,main.wid*scl*2.2)))}"/>`; pa.line(mA,mB,3.5);
+  const ends=[]; const mids=main.id.split('-');
+  ends.push({t:mids[0],p:mA,d:[-md[0],-md[1]],bold:true},{t:mids[1]||'',p:mB,d:md,bold:true});
+  rws.slice(1).forEach(r=>{ const at=r.at??.5; const p0=[mA[0]+(mB[0]-mA[0])*at, mA[1]+(mB[1]-mA[1])*at]; const d=[Math.sin(rad(r.hdg)),-Math.cos(rad(r.hdg))]; const h=r.len*scl/2;
+    const a=[p0[0]-d[0]*h,p0[1]-d[1]*h], b=[p0[0]+d[0]*h,p0[1]+d[1]*h];
+    ap+=`<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${ink}" stroke-width="2.6"/>`; pa.line(a,b,2.5);
+    const ids=r.id.split('-'); ends.push({t:ids[0],p:a,d:[-d[0],-d[1]]},{t:ids[1]||'',p:b,d}); });
+  const landLow = String(A.rwy)===mids[0];
   const thrP = landLow ? mA : mB, outV = landLow ? [-md[0],-md[1]] : md;
-  ap+=T(mA[0]-md[0]*9,mA[1]-md[1]*9+3,mids[0],{size:6.8,bold:true,anchor:'middle'})+T(mB[0]+md[0]*9,mB[1]+md[1]*9+3,mids[1]||'',{size:6.8,bold:true,anchor:'middle'});
-  if(Lt.als) ap+=`<circle cx="${thrP[0]+outV[0]*22}" cy="${thrP[1]+outV[1]*22}" r="4" fill="none" stroke="${ink}"/><circle cx="${thrP[0]+outV[0]*22}" cy="${thrP[1]+outV[1]*22}" r="1.5" fill="${ink}"/>`;
-  ap+=T(10,yb+10,`ELEV ${A.elev}`,{size:7,bold:true})+T(10,yb+19,`TDZE ${A.tdze}`,{size:7})+T(294,yb+60,`${main.len} X ${main.wid}`,{size:6.8,anchor:'end'});
+  if(Lt.als){ const inBox=q=>q[0]>=12&&q[0]<=292&&q[1]>=yb+6&&q[1]<=yb+58; const q=[22,15,10].map(k=>[thrP[0]+outV[0]*k,thrP[1]+outV[1]*k]).find(inBox); if(q){ ap+=`<circle cx="${f1(q[0])}" cy="${f1(q[1])}" r="4" fill="none" stroke="${ink}"/><circle cx="${f1(q[0])}" cy="${f1(q[1])}" r="1.5" fill="${ink}"/>`; pa.reserve([q[0]-5,q[1]-5,q[0]+5,q[1]+5]); } }
+  ends.forEach(E=>{ if(!E.t) return; const ll=[{t:E.t,size:6.8,bold:!!E.bold}]; const n=[-E.d[1],E.d[0]];
+    const cands=[9,15].flatMap(k=>[pa.centered(E.p[0]+E.d[0]*k,E.p[1]+E.d[1]*k,ll),pa.centered(E.p[0]+E.d[0]*4+n[0]*9,E.p[1]+E.d[1]*4+n[1]*9,ll),pa.centered(E.p[0]+E.d[0]*4-n[0]*9,E.p[1]+E.d[1]*4-n[1]*9,ll)]);
+    ap+=pa.render(ll,pa.place(ll,cands)); });
+  { const ll=[{t:`${main.len} X ${main.wid}`,size:6.8}]; ap+=pa.render(ll,pa.place(ll,[{x:294,y:yb+53,anchor:'end'},{x:294,y:yb+3,anchor:'end'},{x:10,y:yb+53,anchor:'start'},{x:294,y:yb+28,anchor:'end'}])); }
   s.push(G('airport',ap));
   let tm=hit(300,yb,296,64)+R(300,yb,296,64);
   if(c.fafToMap){ const ks=[60,90,120,140,160]; tm+=T(448,yb+11,`${fafF?fafF.id:'FAF'} to MAP ${c.fafToMap} NM`,{size:7.5,bold:true,anchor:'middle'});
