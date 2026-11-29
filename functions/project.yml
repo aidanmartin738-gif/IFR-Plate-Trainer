@@ -1,0 +1,15 @@
+packages:
+  - name: chart
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+      ACCESS_CODE: "${ACCESS_CODE}"
+      ALLOWED_ORIGIN: "${ALLOWED_ORIGIN}"
+      READS_PER_HOUR: "${READS_PER_HOUR}"
+      READS_PER_DAY: "${READS_PER_DAY}"
+    functions:
+      - name: read
+        runtime: nodejs:22
+        web: true
+        limits:
+          timeout: 300000
+          memory: 512

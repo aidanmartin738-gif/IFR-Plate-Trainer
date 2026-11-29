@@ -177,6 +177,7 @@ table.mini th{background:var(--raise);font-weight:600}
 .drop{border:1.5px dashed var(--line);border-radius:6px;padding:22px;text-align:center;background:var(--raise);cursor:pointer}
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .drop b{display:block;font-size:16px;margin-bottom:4px}
+.codein{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:6px 8px;font-size:14px;width:180px;text-transform:none;letter-spacing:0;font-weight:500;color:var(--ink)}
 .status{font-size:13.5px;color:var(--muted);min-height:1.2em;white-space:pre-wrap}
 .status.err{color:var(--bad)}
 .status.okk{color:var(--good)}
@@ -270,6 +271,7 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
         <p class="lead">Load an FAA approach plate as a PDF (from the FAA d-TPP) or a clear photo or screenshot. Claude reads the chart and pulls out the data the scenarios need. The plate then appears on the left, and every scenario is built from its numbers.</p>
       </div>
       <label class="drop" id="drop" for="fileIn"><b>Choose or drop a chart</b><span class="lead">PDF, PNG or JPG · one approach per file</span><input type="file" id="fileIn" accept="application/pdf,image/png,image/jpeg,image/webp" hidden></label>
+      <div class="row" id="codeRow" hidden><label class="sel" for="accessCode">Access code <input id="accessCode" type="password" autocomplete="off" spellcheck="false" class="codein"></label><span class="lead">Ask your instructor for the code. It's needed for automatic reading.</span></div>
       <div class="status" id="loadStatus"></div>
       <div class="row"><button class="btn" id="stopRead" hidden>Stop reading</button></div>
       <div class="warn">Extracted values can be wrong. Check the minimums, altitudes and notes against the chart before you teach from them. These scenarios are a training aid. They don't replace the current chart, NOTAMs, or your own judgment as an instructor.</div>
@@ -2336,6 +2338,7 @@ async function readChart(file){
     }
   }catch(e){ status('Couldn\'t open that file: '+(e.message||e)+'. Try a PDF from the FAA d-TPP or a PNG/JPG screenshot.','err'); return; }
   const display=canvas.toDataURL('image/jpeg',.82); pendingBoxes=boxes;
+  if(!sample && await serverReady()) return serverRead(canvas,text,boxes,display);
   if(!sample){ status('The chart is loaded, but automatic reading needs Claude, which isn\'t available in this view. Enter the chart data by hand below. The chart image will show while you work.','err');
     const d=templateData(); d.image=display; d.proc.title='Your chart (enter data)'; pendingImage=display; $('#manual').open=true; $('#dataBox').value=JSON.stringify(dataOf(d),null,1); return; }
   const lim=await sample.limits().catch(()=>null);
@@ -2356,6 +2359,36 @@ async function readChart(file){
   }finally{ $('#stopRead').hidden=true; readCtl=null; }
 }
 let pendingImage=null, pendingBoxes=null;
+
+/* ---------- server reader (the static site's own Claude API function) ---------- */
+const API_URL='/api/chart/read';
+let serverCheck=null;
+function serverReady(){ if(!serverCheck) serverCheck=(async()=>{ if(!/^https?:$/.test(location.protocol)) return false; const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),6000);
+  try{ const r=await fetch(API_URL,{method:'GET',signal:ctl.signal,cache:'no-store'}); if(!r.ok) return false; const b=await r.json(); return !!b?.ready; }catch(e){ return false; } finally{ clearTimeout(t); } })(); return serverCheck; }
+function jpegCrop(canvas,y0,y1){ let scale=Math.min(1,1500/canvas.width), q=.85, data='';
+  for(let i=0;i<8;i++){ const c2=document.createElement('canvas'); c2.width=Math.round(canvas.width*scale); c2.height=Math.round(canvas.height*(y1-y0)*scale);
+    const g=c2.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c2.width,c2.height); g.drawImage(canvas,0,-Math.round(canvas.height*y0*scale),c2.width,Math.round(canvas.height*scale));
+    data=c2.toDataURL('image/jpeg',q).split(',')[1]; if(data.length<=430*1024) break; if(q>.6) q-=.1; else scale*=.85; }
+  return {media_type:'image/jpeg',data}; }
+async function serverRead(canvas,text,boxes,display){
+  const code=$('#accessCode').value.trim(); $('#codeRow').hidden=false;
+  if(!code){ pendingImage=display; status('Enter the access code from your instructor, then choose the chart again.','err'); $('#accessCode').focus(); return; }
+  try{ localStorage.setItem('apt-access-code',code); }catch(e){}
+  status('Preparing the chart images…');
+  const images=[jpegCrop(canvas,0,.56),jpegCrop(canvas,.44,1)];
+  readCtl=new AbortController(); $('#stopRead').hidden=false; const t0=Date.now();
+  const tick=setInterval(()=>status(`Reading the chart with Claude… ${Math.round((Date.now()-t0)/1000)} s (usually 30–90 s)`),1000);
+  try{
+    const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,text:String(text||'').slice(0,14000),images}),signal:readCtl.signal});
+    let body=null; try{ body=await res.json(); }catch(e){}
+    if(!res.ok||!body?.ok) throw new Error(body?.error||(res.status>=502?'The server took too long to answer or is unavailable. Try again.':`The server answered with an error (${res.status}).`));
+    const d=normalize(body.data); d.image=display; if(boxes) d.textBoxes=boxes; pendingBoxes=null;
+    const saved=addOrReplace(d);
+    status(`Loaded ${d.proc.title}: ${d.minimums.length} minimums lines, ${d.fixes.length} fixes, ${d.notes.length} notes. Check the data below against the chart.${saved?'':' (The chart image was too large to keep after a reload. The data was saved.)'}`,'okk');
+    $('#manual').open=true;
+  }catch(e){ pendingImage=display; status(e.name==='AbortError'?'Stopped.':(e.message||'Reading failed. Try again, or enter the data by hand.'),'err'); }
+  finally{ clearInterval(tick); $('#stopRead').hidden=true; readCtl=null; }
+}
 
 /* ---------- wire up ---------- */
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
@@ -2383,7 +2416,9 @@ $('#delNo').onclick=()=>{ $('#delBar').hidden=true; };
 $('#plate').addEventListener('click',e=>{ if(e.target.closest('.hs')) return; });
 
 renderSelect(); renderFilters(); renderScore(); renderChart(); renderExplore();
-(async()=>{ const s=await Promise.resolve(window.claude?.use?.('sample')).catch(()=>null); if(!s){ const n=$('#loadStatus'); if(!n.textContent) n.textContent='Automatic chart reading needs Claude in the claude.ai viewer. In this view you can still load a chart image and enter its data by hand.'; } })();
+(async()=>{ const s=await Promise.resolve(window.claude?.use?.('sample')).catch(()=>null); if(s) return; const n=$('#loadStatus');
+  if(await serverReady()){ $('#codeRow').hidden=false; try{ $('#accessCode').value=localStorage.getItem('apt-access-code')||''; }catch(e){} if(!n.textContent) n.textContent='Automatic reading is available. Enter the access code from your instructor, then choose a chart.'; return; }
+  if(!n.textContent) n.textContent='Automatic chart reading isn\'t available here. You can still load a chart image and enter its data by hand.'; })();
 </script>
 </body>
 </html>
