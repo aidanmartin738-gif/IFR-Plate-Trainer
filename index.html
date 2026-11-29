@@ -1089,8 +1089,12 @@ function renderPlate(c){
     const v0=vec(dir,o0), v1=vec(dir,o1); const f0=[base[0]+v0[0],base[1]+v0[1]], fe=[base[0]+v1[0],base[1]+v1[1]]; const prv=vec(dir+90,0.55), plv=vec(dir-90,0.55);
     if(P.bc){ const e=TP(Pn.RWYEND), q=TP(fe); fin+=`<line x1="${f1(e[0])}" y1="${f1(e[1])}" x2="${f1(q[0])}" y2="${f1(q[1])}" stroke="${ink}" stroke-width=".8" stroke-dasharray="3 2"/>`; pl.line(e,q,2); }
     const a1=TP(f0), a2=TP([fe[0]+prv[0],fe[1]+prv[1]]), a3=TP(fe), a4=TP([fe[0]+plv[0],fe[1]+plv[1]]); const pp=p=>f1(p[0])+','+f1(p[1]);
-    // the whole feather is shaded
-    fin+=`<polygon points="${pp(a1)} ${pp(a2)} ${pp(a3)} ${pp(a4)}" fill="${ink}" stroke="${ink}" stroke-width=".8" stroke-linejoin="round"/>`;
+    // Shading: front course (ILS, LOC, LDA) on the right half as you fly inbound; back course on the left half
+    // (the same physical side of the localizer, seen from the other direction); SDF has no shaded side.
+    const half=(p,shade)=>`<polygon points="${pp(a1)} ${pp(p)} ${pp(a3)}" fill="${shade?ink:'none'}" stroke="${ink}" stroke-width=".8" stroke-linejoin="round"/>`;
+    const sdf=/SDF/i.test(P.type), shadeSide=P.bc?crs-90:crs+90;           // bearing of the shaded side, from the inbound course
+    const a2IsShaded=Math.abs(((dir+90-shadeSide)%360+540)%360-180)<1;      // a2 lies at dir+90
+    fin+=half(a2,!sdf&&a2IsShaded)+half(a4,!sdf&&!a2IsShaded);
     pl.poly([a1,a2,a3,a4,a1],3); }
   addG('final',fin);
   /* runway */
@@ -1357,7 +1361,7 @@ function explain(c){
   add('airport','Airport sketch',`<p>Runway layout, lengths and widths, approach lighting and elevation. Use it to brief the turn-off, a circling pattern, and which runways stay clear of any circling restriction${F.circlingNA?` (here: circling NA ${e(F.circlingNA)})`:''}.</p>`);
   if(c.fafToMap) add('timing','Timing and descent-rate table',`<p>FAF to MAP: <b>${e(c.fafToMap)} NM</b>. Time = distance ÷ groundspeed. At 90 kt that is ${mmss(c.fafToMap/90*3600)}.</p>${P.gsAngle?`<p>The descent-rate row is for the ${(+P.gsAngle).toFixed(2)}° path. Use groundspeed, not airspeed, to pick the number.</p>`:''}`);
   if((c.obstacles||[]).length) add('obst','Obstacles and terrain',`<p>Spot elevations and obstacles in feet MSL. The bold one is the highest shown in the plan view. Notice where it sits compared with the circling restriction and the missed approach path.</p>`);
-  add('final','Final approach course (plan view)',`<p>The heavy line is the final approach course ${fmtCrs(P.course)}.${/LOC|ILS/i.test(P.type)?' The shaded, feather-shaped symbol at the outer end marks the localizer course.':''}</p>`);
+  add('final','Final approach course (plan view)',`<p>The heavy line is the final approach course ${fmtCrs(P.course)}.${/LOC|ILS|LDA|SDF/i.test(P.type)?' The feather-shaped symbol marks the localizer course.'+(/SDF/i.test(P.type)?' On an SDF neither half is shaded.':P.bc?' On a back course the shaded half is on your left as you fly inbound, because you are flying the localizer from the opposite direction.':' Its shaded half is on your right as you fly inbound.'):''}</p>`);
   add('plan','Plan view',`<p>The plan view is north-up. It shows how you get onto the approach (feeder routes, IAFs, the hold or procedure turn), the final course, the missed approach track, obstacles, and the ${c.taa?'TAA':'MSA'}.</p>`);
   const order=['title','nav','crs','elev','notes','symbols','als','missedText','freqs','msa','plan','iaf','feeder','arc','hold','pt','final','faf','sdf','profile','gs','vdp','map','missedIcons','missedPath','mins',...lines(c).all.map(l=>'mins-'+l.id),'airport','timing','obst'];
   return order.map(id=>it.find(i=>i.id===id)).filter(Boolean);
