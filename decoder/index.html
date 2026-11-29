@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chart Decoder</title>
+<script>if (location.pathname === "/decoder") location.replace("/decoder/" + location.search + location.hash);</script>
+<meta name="description" content="FAA and EASA approach charts broken down into plain-English briefing segments.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a briefing board. Airport tabs on top, decoded chart below as a grid of brief-order segments. */
+:root {
+  color-scheme: light;
+  --ground: #f3f5f8; --panel: #ffffff; --ink: #141a24; --ink-soft: #4d586a; --rule: #d8dee8;
+  --accent: #1f4f8f; --accent-ink: #ffffff; --magenta: #9c2a7c;
+  --warn: #a35a00; --warn-bg: #fff4e2; --bad: #b3261e; --bad-bg: #fdecea; --ok: #1d6b3a; --ok-bg: #e6f4ea; --chip: #e8edf5;
+  --f-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-data: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ground: #0f141c; --panel: #171e29; --ink: #e6ebf2; --ink-soft: #9aa6b8; --rule: #2a3444;
+    --accent: #6fa3e8; --accent-ink: #0c1420; --magenta: #e07bc6;
+    --warn: #f0b45c; --warn-bg: #2d2312; --bad: #f28b82; --bad-bg: #321a19; --ok: #7dd3a0; --ok-bg: #15281d; --chip: #222c3b;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: env(safe-area-inset-top, 0px) calc(48px + env(safe-area-inset-bottom, 0px));
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 24px; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; letter-spacing: .01em; }
+.mono { font-family: var(--f-data); font-variant-numeric: tabular-nums; }
+.eyebrow { font: 600 12px/1 var(--f-body); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); }
+
+.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; padding-block: 28px 4px; border-bottom: 2px solid var(--ink); }
+.top h1 { font-size: clamp(34px, 6vw, 52px); font-weight: 700; line-height: .95; text-transform: uppercase; }
+.top h1 span { color: var(--magenta); }
+.top p { margin: 6px 0 0; color: var(--ink-soft); max-width: 52ch; }
+.nfn { font: 600 11px/1.3 var(--f-data); letter-spacing: .06em; text-transform: uppercase; color: var(--bad); border: 1.5px solid currentColor; padding: 6px 8px; border-radius: 4px; max-width: 260px; }
+
+nav.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+nav.tabs a {
+  display: grid; gap: 2px; min-width: 150px; text-decoration: none; color: var(--ink);
+  background: var(--panel); border: 1.5px solid var(--rule); border-radius: var(--r); padding: 10px 14px;
+}
+nav.tabs a b { font: 700 22px/1 var(--f-display); letter-spacing: .03em; }
+nav.tabs a span { font-size: 12px; color: var(--ink-soft); }
+nav.tabs a:hover { border-color: var(--accent); }
+nav.tabs a[aria-current="page"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+nav.tabs a[aria-current="page"] span { color: var(--accent-ink); opacity: .85; }
+nav.tabs a:focus-visible { outline: 2px solid var(--magenta); outline-offset: 2px; }
+
+.result { display: grid; gap: 18px; }
+.hero { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); padding: 20px 22px; display: grid; gap: 12px; }
+.hero h2 { font-size: clamp(28px, 4.5vw, 40px); font-weight: 700; line-height: 1; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { font: 600 12px/1 var(--f-data); padding: 6px 9px; border-radius: 999px; background: var(--chip); color: var(--ink); letter-spacing: .02em; }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.mag { background: transparent; border: 1.5px solid var(--magenta); color: var(--magenta); }
+.tldr { font-size: 17px; max-width: 68ch; margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.fact { background: var(--panel); padding: 10px 12px; display: grid; gap: 2px; }
+.fact .k { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); font-weight: 600; }
+.fact .v { font: 600 16px/1.25 var(--f-data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.segs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 760px) { .segs { grid-template-columns: 1fr; } }
+.seg { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); padding: 16px 18px; display: grid; gap: 10px; }
+.seg.wide { grid-column: 1 / -1; }
+.seg header { display: flex; align-items: baseline; gap: 10px; }
+.seg .tag { font: 600 10px/1 var(--f-data); text-transform: uppercase; letter-spacing: .08em; color: var(--magenta); border: 1px solid var(--magenta); border-radius: 3px; padding: 3px 5px; }
+.seg h3 { font-size: 22px; font-weight: 600; }
+.seg p { margin: 0; max-width: 68ch; }
+dl.items { margin: 0; display: grid; grid-template-columns: minmax(110px, max-content) 1fr; border-top: 1px solid var(--rule); }
+dl.items dt, dl.items dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+dl.items dt { font-size: 13px; color: var(--ink-soft); padding-right: 14px; }
+dl.items dd { font: 500 14px/1.4 var(--f-data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+dl.items dd small { display: block; font: 13px/1.4 var(--f-body); color: var(--ink-soft); margin-top: 2px; }
+
+.gates { display: grid; gap: 10px; }
+.gate { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; padding: 10px 12px; border-radius: 8px; background: var(--chip); }
+.gate .n { font: 700 20px/34px var(--f-display); text-align: center; border-radius: 50%; background: var(--ink); color: var(--ground); width: 34px; height: 34px; }
+.gate.hard .n { background: var(--bad); color: #fff; }
+.gate b { font-family: var(--f-display); font-size: 19px; font-weight: 600; }
+.gate .where { font: 13px var(--f-data); color: var(--ink-soft); display: block; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
+td.fx { font: 600 14px var(--f-data); }
+td .role { font: 600 11px var(--f-data); color: var(--magenta); }
+
+ul.flags { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+ul.flags li { padding: 8px 12px; border-left: 4px solid var(--warn); background: var(--warn-bg); border-radius: 0 6px 6px 0; }
+ul.flags.unk li { border-left-color: var(--ink-soft); background: var(--chip); }
+
+.pending { background: var(--panel); border: 2px dashed var(--rule); border-radius: var(--r); padding: 28px 22px; display: grid; gap: 8px; }
+.pending h2 { font-size: 32px; font-weight: 700; }
+.pending p { margin: 0; color: var(--ink-soft); max-width: 60ch; }
+nav.tabs a.up { border-style: dashed; }
+.upload { display: grid; gap: 16px; }
+.intake { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 760px) { .intake { grid-template-columns: 1fr; } }
+.drop {
+  position: relative; display: flex; gap: 14px; align-items: center; min-height: 150px;
+  border: 2px dashed var(--rule); border-radius: var(--r); background: var(--panel); padding: 16px; cursor: pointer;
+}
+.drop:hover, .drop.over { border-color: var(--accent); }
+.drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.drop .thumb { width: 92px; height: 120px; flex: none; border: 1px solid var(--rule); border-radius: 4px; background: var(--chip) center/cover no-repeat; display: grid; place-items: center; color: var(--ink-soft); font: 600 11px var(--f-data); }
+.drop strong { display: block; font-family: var(--f-display); font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.drop small { color: var(--ink-soft); display: block; }
+.side { display: grid; gap: 10px; align-content: start; }
+label.lbl { font-weight: 600; font-size: 13px; }
+textarea, input[type=text] { width: 100%; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; resize: vertical; }
+textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button { font: 600 15px var(--f-body); border-radius: 8px; padding: 10px 18px; cursor: pointer; border: 1.5px solid var(--accent); background: var(--accent); color: var(--accent-ink); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--magenta); outline-offset: 2px; }
+.status { font-size: 13px; color: var(--ink-soft); min-height: 1.4em; }
+.status.err { color: var(--bad); }
+.ask { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); padding: 16px 18px; display: grid; gap: 10px; }
+.ask h3 { font-size: 22px; font-weight: 600; }
+.answer { white-space: pre-wrap; max-width: 72ch; }
+.answer:empty { display: none; }
+.foot { font-size: 12px; color: var(--ink-soft); max-width: 80ch; }
+@media (prefers-reduced-motion: no-preference) { .seg { animation: rise .35s ease-out both; } }
+@keyframes rise { from { transform: translateY(6px); } to { transform: none; } }
+/* site switcher: a dropdown that moves between the IFR tools */
+.topbar { display: flex; justify-content: flex-end; padding-top: 14px; margin-bottom: -16px; }
+.sites { position: relative; }
+.sites summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1.5px solid var(--rule); border-radius: 8px; padding: 6px 12px; font: 600 16px/1.2 var(--f-display); letter-spacing: .05em; text-transform: uppercase; color: var(--ink); }
+.sites summary::-webkit-details-marker { display: none; }
+.sites summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.sites[open] summary::after { transform: translateY(2px) rotate(-135deg); }
+.sites summary:hover { border-color: var(--accent); }
+.sites summary:focus-visible { outline: 2px solid var(--magenta); outline-offset: 2px; }
+.sites ul { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; min-width: 300px; margin: 0; padding: 6px; list-style: none; background: var(--panel); border: 1.5px solid var(--rule); border-radius: var(--r); box-shadow: 0 10px 28px rgba(0,0,0,.18); }
+.sites a { display: grid; gap: 1px; padding: 8px 10px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.sites a b { font: 600 18px/1.1 var(--f-display); letter-spacing: .03em; }
+.sites a span { font-size: 12.5px; color: var(--ink-soft); }
+.sites a:hover, .sites a:focus-visible { background: var(--chip); outline: none; }
+.sites a[aria-current="page"] { background: var(--chip); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <details class="sites" id="sites">
+      <summary>IFR Tools</summary>
+      <ul>
+        <li><a id="trainerLink" href="https://ifr-plate-trainer-xyeij.ondigitalocean.app/"><b>Approach Plate Trainer</b><span>Brief plates and fly land-or-go-around scenarios</span></a></li>
+        <li><a href="#" aria-current="page"><b>Chart Decoder</b><span>Any FAA or EASA chart in plain English</span></a></li>
+      </ul>
+    </details>
+  </div>
+
+  <header class="top">
+    <div>
+      <h1>Chart <span>Decoder</span></h1>
+      <p>Approach charts broken down in plain English, in the order you'd brief them.</p>
+    </div>
+    <div class="nfn">Not for navigation. Always brief from the current official chart.</div>
+  </header>
+
+  <nav class="tabs" id="tabs" aria-label="Airports"></nav>
+  <section class="upload" id="upload" hidden aria-label="Decode your own chart">
+    <div class="intake">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif">
+        <div class="thumb" id="thumb">PDF / IMG</div>
+        <div>
+          <strong id="fileName">Drop a chart here</strong>
+          <small id="fileHint">or tap to pick a PDF or screenshot of any FAA or EASA chart.</small>
+        </div>
+      </label>
+      <div class="side">
+        <label class="lbl" for="ctx">What's your plan? (optional)</label>
+        <textarea id="ctx" rows="3" maxlength="1000" placeholder="e.g. Arriving from the east via POWUP, Cat B, about 90 kt groundspeed"></textarea>
+        <div class="row"><button id="go" disabled>Decode chart</button></div>
+        <div class="status" id="status" role="status">Pick a chart to get started.</div>
+      </div>
+    </div>
+  </section>
+
+  <main class="result" id="result" aria-live="polite"></main>
+
+  <section class="ask" id="askBox" hidden>
+    <h3>Ask about this chart</h3>
+    <div class="row">
+      <input type="text" id="q" maxlength="500" placeholder="e.g. What happens if I lose the DME?" style="flex:1 1 260px">
+      <button id="askBtn">Ask</button>
+    </div>
+    <div class="answer" id="answer"></div>
+  </section>
+
+  <p class="foot">These breakdowns are study aids. Check every number against the current official chart, NOTAMs, and your aircraft's documentation before flight. Computed values (like VDPs) are labelled as computed and aren't published on the chart.</p>
+</div>
+
+<script src="charts.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = String(text); return n; };
+  const arr = v => Array.isArray(v) ? v : [];
+  const CHARTS = arr(window.CHARTS);
+  /* ---------- site switcher ---------- */
+  // Served inside the trainer site at /decoder/: link back with a relative path and send API calls to the decoder's own server.
+  const IN_TRAINER = /^\/decoder(\/|$)/.test(location.pathname);
+  const API = IN_TRAINER ? "https://chart-decoder-wwl3w.ondigitalocean.app/api" : "/api";
+  (() => {
+    const d = $("sites"); if (!d) return;
+    if (IN_TRAINER) $("trainerLink").href = "/";
+    d.querySelector("a[aria-current]").addEventListener("click", e => { e.preventDefault(); d.open = false; });
+    document.addEventListener("click", e => { if (d.open && !d.contains(e.target)) d.open = false; });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && d.open) { d.open = false; d.querySelector("summary").focus(); } });
+  })();
+
+
+  function parseDate(s) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || "")); return m ? new Date(+m[1], m[2] - 1, +m[3], 23, 59) : null; }
+
+  function section(tag, title, wide) {
+    const c = el("article", "seg" + (wide ? " wide" : ""));
+    const h = el("header"); if (tag) h.append(el("span", "tag", tag)); h.append(el("h3", null, title)); c.append(h);
+    return c;
+  }
+
+  function renderPending(d) {
+    const root = $("result"); root.replaceChildren();
+    const p = el("div", "pending");
+    p.append(el("div", "eyebrow", d.id), el("h2", null, d.title || d.id));
+    if (d.airport) p.append(el("p", null, d.airport));
+    p.append(el("p", null, d.note || "Breakdown coming soon."));
+    root.append(p);
+  }
+
+  function render(d) {
+    if (d.status !== "ready") return renderPending(d);
+    const root = $("result"); root.replaceChildren();
+
+    const hero = el("div", "hero");
+    hero.append(el("div", "eyebrow", [d.authority, d.chartType].filter(Boolean).join(" · ") || "Chart"));
+    hero.append(el("h2", null, [d.ident, d.title].filter(Boolean).join("  ")));
+    const meta = el("div", "meta");
+    if (d.airport) meta.append(el("span", "pill", d.airport));
+    if (d.edition) meta.append(el("span", "pill mag", d.edition));
+    const to = parseDate(d.validTo);
+    if (to) {
+      const expired = to < new Date();
+      meta.append(el("span", "pill " + (expired ? "bad" : "ok"), (expired ? "Chart expired " : "Valid to ") + d.validTo));
+    }
+    hero.append(meta);
+    if (d.tldr) hero.append(el("p", "tldr", d.tldr));
+    const facts = arr(d.keyFacts);
+    if (facts.length) {
+      const f = el("div", "facts");
+      facts.forEach(x => { const c = el("div", "fact"); c.append(el("span", "k", x.label), el("span", "v", x.value)); f.append(c); });
+      hero.append(f);
+    }
+    root.append(hero);
+
+    const segs = el("div", "segs");
+    arr(d.segments).forEach(s => {
+      const c = section(s.kind, s.title);
+      if (s.plain) c.append(el("p", null, s.plain));
+      const items = arr(s.items);
+      if (items.length) {
+        const dl = el("dl", "items");
+        items.forEach(i => { const dd = el("dd", null, i.value); if (i.note) dd.append(el("small", null, i.note)); dl.append(el("dt", null, i.label), dd); });
+        c.append(dl);
+      }
+      segs.append(c);
+    });
+
+    const dps = arr(d.decisionPoints);
+    if (dps.length) {
+      const c = section("go / no-go", "Decision points");
+      const g = el("div", "gates");
+      dps.forEach((p, i) => {
+        const row = el("div", "gate" + (i === dps.length - 1 ? " hard" : ""));
+        const body = el("div"); body.append(el("b", null, p.name), el("span", "where", p.where), el("span", null, p.what));
+        row.append(el("span", "n", i + 1), body); g.append(row);
+      });
+      c.append(g); segs.append(c);
+    }
+
+    const fms = arr(d.fmsSequence);
+    if (fms.length) {
+      const c = section("fms", "What to load");
+      c.append(el("p", null, "Load the procedure from your database, then check it against this list. Don't hand-build it."));
+      const w = el("div", "tablewrap"); const t = el("table");
+      const hr = el("tr"); ["#", "Fix", "Role", "Constraint"].forEach(x => hr.append(el("th", null, x)));
+      const thead = el("thead"); thead.append(hr); t.append(thead);
+      const tb = el("tbody");
+      fms.forEach((f, i) => { const r = el("tr"); r.append(el("td", "mono", i + 1), el("td", "fx", f.fix)); const rc = el("td"); rc.append(el("span", "role", f.role)); r.append(rc, el("td", "mono", f.constraint)); tb.append(r); });
+      t.append(tb); w.append(t); c.append(w); segs.append(c);
+    }
+
+    const got = arr(d.gotchas);
+    if (got.length) {
+      const c = section("heads up", "Gotchas", true);
+      const ul = el("ul", "flags"); got.forEach(x => ul.append(el("li", null, x))); c.append(ul); segs.append(c);
+    }
+    const unk = arr(d.unreadable);
+    if (unk.length) {
+      const c = section("check", "Couldn't read clearly", true);
+      const ul = el("ul", "flags unk"); unk.forEach(x => ul.append(el("li", null, x))); c.append(ul); segs.append(c);
+    }
+    root.append(segs);
+  }
+
+  function buildTabs() {
+    const nav = $("tabs");
+    CHARTS.forEach(c => {
+      const a = el("a"); a.href = "#" + c.id; a.dataset.id = c.id;
+      a.append(el("b", null, c.id), el("span", null, c.status === "ready" ? c.title : "Coming soon"));
+      nav.append(a);
+    });
+    const up = el("a", "up"); up.href = "#UPLOAD"; up.dataset.id = "UPLOAD";
+    up.append(el("b", null, "Your chart"), el("span", null, "Upload a PDF or screenshot"));
+    nav.append(up);
+  }
+
+  /* ---------- Upload & decode ---------- */
+  let current = null;   // { files: [{mediaType, data, label}], name }
+  let decoded = null;
+  const MAX_FILE = 15 * 1024 * 1024;
+
+  const setStatus = (msg, err) => { $("status").textContent = msg; $("status").classList.toggle("err", !!err); };
+  const b64FromBlob = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
+  const toJpeg = (canvas, maxSide) => {
+    const k = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+    const c = document.createElement("canvas"); c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0, c.width, c.height);
+    return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("encode")), "image/jpeg", 0.9));
+  };
+  const QUAD = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+  async function prepare(file) {
+    if (file.size > MAX_FILE) throw new Error("That file is over 15 MB. Try a single page or a screenshot.");
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      return { name: file.name, preview: null, files: [{ mediaType: "application/pdf", data: await b64FromBlob(file), label: "chart PDF" }] };
+    }
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { throw new Error("That image format couldn't be opened. Use PNG, JPEG, WebP or a PDF."); }
+    const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    const files = [{ mediaType: "image/jpeg", data: await b64FromBlob(await toJpeg(c, 2000)), label: "full chart" }];
+    if (c.width * c.height >= 1.6e6) {
+      // Zoomed quarters (with a little overlap) keep small chart print readable.
+      const W = c.width, H = c.height, tw = Math.round(W * 0.56), th = Math.round(H * 0.56);
+      const spots = [[0, 0], [W - tw, 0], [0, H - th], [W - tw, H - th]];
+      for (let q = 0; q < 4; q++) {
+        const t = document.createElement("canvas"); t.width = tw; t.height = th;
+        t.getContext("2d").drawImage(c, spots[q][0], spots[q][1], tw, th, 0, 0, tw, th);
+        files.push({ mediaType: "image/jpeg", data: await b64FromBlob(await toJpeg(t, 1600)), label: `zoomed ${QUAD[q]} quarter` });
+      }
+    }
+    return { name: file.name, preview: c, files };
+  }
+
+  async function onFile(file) {
+    if (!file) return;
+    $("fileName").textContent = file.name; $("fileHint").textContent = "Preparing…";
+    $("go").disabled = true; setStatus("Reading the file…");
+    try {
+      current = await prepare(file);
+      const th = $("thumb");
+      if (current.preview) {
+        const p = current.preview, s = document.createElement("canvas"), k = 240 / p.height;
+        s.width = Math.max(1, Math.round(p.width * k)); s.height = 240; s.getContext("2d").drawImage(p, 0, 0, s.width, s.height);
+        th.style.backgroundImage = `url(${s.toDataURL("image/jpeg", 0.7)})`; th.textContent = "";
+      } else { th.style.backgroundImage = ""; th.textContent = "PDF"; }
+      $("fileHint").textContent = current.files.length > 1 ? `Ready · ${current.files.length} views (full + zoomed)` : "Ready";
+      $("go").disabled = false; setStatus("Ready. Hit Decode chart.");
+    } catch (e) {
+      current = null; $("fileHint").textContent = "Pick a different file."; setStatus(e.message || "Couldn't read that file.", true);
+    }
+  }
+  $("file").addEventListener("change", e => onFile(e.target.files[0]));
+  const drop = $("drop");
+  ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+  drop.addEventListener("drop", e => { e.preventDefault(); onFile(e.dataTransfer.files[0]); });
+
+  async function post(path, payload) {
+    let res;
+    try { res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }); }
+    catch { throw new Error("Couldn't reach the decoder. Check your connection and try again."); }
+    let data = null;
+    try { data = JSON.parse(await res.text()); } catch { /* fall through */ }
+    if (!data) throw new Error(res.status === 413 ? "That file is too large." : "The decoder sent back an unexpected response. Try again.");
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  $("go").onclick = async () => {
+    if (!current) return;
+    $("go").disabled = true; $("askBox").hidden = true;
+    setStatus("Reading the chart closely… this usually takes 30–90 seconds.");
+    try {
+      const data = await post(API + "/decode", { files: current.files, context: $("ctx").value.trim() });
+      decoded = data.breakdown;
+      render(Object.assign({ status: "ready" }, decoded));
+      $("askBox").hidden = false; $("answer").textContent = "";
+      const left = typeof data.remaining === "number" ? ` ${data.remaining} decode${data.remaining === 1 ? "" : "s"} left today.` : "";
+      setStatus("Done. Double-check every number against the official chart." + left);
+    } catch (e) {
+      setStatus(e.message, true);
+    } finally { $("go").disabled = !current; }
+  };
+
+  async function ask() {
+    const q = $("q").value.trim();
+    if (!q || !current || !decoded) return;
+    const a = $("answer"); a.textContent = "Thinking…"; $("askBtn").disabled = true;
+    try { a.textContent = (await post(API + "/ask", { files: current.files, breakdown: decoded, question: q })).answer; }
+    catch (e) { a.textContent = e.message; }
+    finally { $("askBtn").disabled = false; }
+  }
+  $("askBtn").onclick = ask;
+  $("q").addEventListener("keydown", e => { if (e.key === "Enter") ask(); });
+
+  function route() {
+    const want = decodeURIComponent(location.hash.slice(1)).toUpperCase();
+    const isUpload = want === "UPLOAD";
+    const d = isUpload ? null : (CHARTS.find(c => c.id === want) || CHARTS[0]);
+    const id = isUpload ? "UPLOAD" : d && d.id;
+    document.querySelectorAll("#tabs a").forEach(a => { if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    $("upload").hidden = !isUpload;
+    $("askBox").hidden = !(isUpload && decoded);
+    if (isUpload) {
+      document.title = "Decode your chart · Chart Decoder";
+      if (decoded) render(Object.assign({ status: "ready" }, decoded)); else $("result").replaceChildren();
+      return;
+    }
+    if (!d) return;
+    document.title = d.status === "ready" ? `${d.id} ${d.title} · Chart Decoder` : "Chart Decoder";
+    render(d);
+  }
+
+  buildTabs();
+  window.addEventListener("hashchange", route);
+  route();
+})();
+</script>
+</body>
+</html>

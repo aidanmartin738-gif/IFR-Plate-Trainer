@@ -101,6 +101,21 @@ body.resizing{cursor:col-resize;user-select:none;-webkit-user-select:none}
 .confirm > span:first-child{min-width:0;flex:1 1 280px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 
+/* site switcher: a dropdown that moves between the IFR tools on this site */
+.sites{position:relative;border:0;padding:0;background:none}
+.sites summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:6px 12px;font-family:var(--f-display);font-weight:600;font-size:15px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}
+.sites summary::-webkit-details-marker{display:none}
+.sites summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);margin-left:2px}
+.sites[open] summary::after{transform:translateY(2px) rotate(-135deg)}
+.sites summary:hover{border-color:var(--muted)}
+.sites ul{position:absolute;z-index:20;top:calc(100% + 6px);left:0;min-width:300px;margin:0;padding:6px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.sites a{display:grid;gap:1px;padding:8px 10px;border-radius:5px;color:var(--ink);text-decoration:none}
+.sites a b{font-family:var(--f-display);font-weight:600;font-size:17px;letter-spacing:.03em}
+.sites a span{font-size:12.5px;color:var(--muted)}
+.sites a:hover,.sites a:focus-visible{background:var(--raise)}
+.sites a[aria-current="page"]{background:var(--accent-soft)}
+@media (max-width:560px){.sites ul{left:auto;right:0}}
+
 /* explore */
 .brief-nav{display:flex;flex-wrap:wrap;gap:6px}
 .brief-nav button{border:1px solid var(--line);background:var(--raise);border-radius:4px;padding:4px 9px;font-size:12.5px;cursor:pointer;color:var(--muted)}
@@ -206,6 +221,13 @@ details summary{cursor:pointer;font-weight:600;font-size:14px}
       <div><h1>Approach Plate Trainer</h1><p>Brief an instrument approach chart, then make the call: land or go around.</p></div>
     </div>
     <div class="controls">
+      <details class="sites" id="sites">
+        <summary>IFR Tools</summary>
+        <ul>
+          <li><a href="#" aria-current="page"><b>Approach Plate Trainer</b><span>Brief plates and fly land-or-go-around scenarios</span></a></li>
+          <li><a id="decoderLink" href="https://ifr-plate-trainer-xyeij.ondigitalocean.app/decoder/"><b>Chart Decoder</b><span>Any FAA or EASA chart in plain English</span></a></li>
+        </ul>
+      </details>
       <label class="sel" for="chartSel">Chart <select id="chartSel"></select></label>
       <button class="btn" id="delBtn" type="button" title="Delete this uploaded chart" hidden>Delete chart</button>
       <div class="tabs" role="tablist">
@@ -2048,6 +2070,13 @@ function genScenario(c, cats, recent){
 
 <script id="ui">
 const $=s=>document.querySelector(s);
+/* ---------- site switcher ---------- */
+(()=>{ const d=$('#sites'); if(!d) return; const link=$('#decoderLink');
+  // On the trainer's own site the decoder lives at /decoder/; anywhere else (a preview) it opens the public site in a new tab.
+  if(/ondigitalocean\.app$/.test(location.hostname)) link.href='/decoder/'; else { link.target='_blank'; link.rel='noopener'; }
+  d.querySelector('a[aria-current]').addEventListener('click',e=>{ e.preventDefault(); d.open=false; });
+  document.addEventListener('click',e=>{ if(d.open && !d.contains(e.target)) d.open=false; });
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape' && d.open){ d.open=false; d.querySelector('summary').focus(); } }); })();
 const SAMPLES=ALL_SAMPLES;
 try{ localStorage.removeItem('apt-hidden-samples-v1'); }catch(e){}
 const LS_KEY='apt-user-charts-v1';

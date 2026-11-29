@@ -11,7 +11,11 @@ The 17 sample charts are fictional and are **not for navigation**.
 
 Everything is in `index.html`; it loads fonts from Google Fonts and pdf.js from cdnjs on demand. Data you add is stored in your browser's localStorage.
 
-Automatic chart reading (Claude extracting data from an uploaded plate) only works when the page is opened as a claude.ai artifact; on this static site, enter chart data by hand on the Load a chart tab.
+Use the **IFR Tools** dropdown in the header to switch between the trainer and the Chart Decoder.
+
+## Chart Decoder (`/decoder/`)
+
+`decoder/` is a copy of the Chart Decoder page from the separate `chart-decoder` project, served at `/decoder/`. Its decode and ask requests go to the Chart Decoder app's own API (`https://chart-decoder-wwl3w.ondigitalocean.app/api`), which allows this site through its `ALLOWED_ORIGINS` setting. After changing the decoder project, run `scripts/sync-decoder.sh`, then commit and redeploy this site.
 
 ## Automatic chart reading (server)
 
